@@ -468,5 +468,48 @@ html, body { height: 100%; overflow: hidden; background: var(--bg-0); color: var
 .layer-del-btn:hover { background: rgba(239, 68, 68, 0.25); border-color: var(--red); color: #fca5a5; }
 .lang-btn { font-family: var(--font-mono); font-weight: 700; color: var(--accent) !important; }
 
+/* LASER <-> EMBROIDERY MODE SWITCHER */
+.mode-switch {
+  display: inline-flex; align-items: center; background: var(--bg-0);
+  border: 1px solid var(--border); border-radius: 6px; padding: 2px; gap: 2px; flex-shrink: 0;
+}
+.mode-btn {
+  height: 22px; padding: 0 8px; border: 1px solid transparent; border-radius: 4px;
+  background: transparent; color: var(--text-dim); cursor: pointer;
+  font-family: inherit; font-size: 11px; font-weight: 700; white-space: nowrap;
+  transition: all 0.14s;
+}
+.mode-btn:hover { color: var(--text); }
+.mode-btn.active#btn-mode-laser { background: rgba(249, 115, 22, 0.25); border-color: var(--orange); color: #fed7aa; }
+.mode-btn.active#btn-mode-emb { background: rgba(34, 197, 94, 0.22); border-color: var(--green); color: #bbf7d0; }
+.tb-btn.emb-accent { background: #15803d; border-color: var(--green); color: #fff; font-weight: 600; }
+.tb-btn.emb-accent:hover { background: #166534; }
+
+/* EMBROIDERY MACHINE PANEL (Elna eXpressive 830L) */
+.emb-banner {
+  background: rgba(34, 197, 94, 0.12); border: 1px solid rgba(34, 197, 94, 0.4);
+  border-radius: 5px; padding: 7px 9px; display: flex; align-items: center; justify-content: space-between;
+}
+.emb-banner strong { color: #86efac; font-size: 12px; }
+.emb-banner small { color: var(--text-dim); font-size: 10px; font-family: var(--font-mono); }
+.emb-hoop-row select {
+  width: 100%; background: var(--bg-0); color: var(--text); border: 1px solid var(--border);
+  border-radius: 4px; padding: 5px 6px; font-size: 11px;
+}
+.emb-stats-card {
+  background: var(--bg-0); border: 1px solid var(--border); border-radius: 5px;
+  padding: 8px; font-family: var(--font-mono); font-size: 11px;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 5px 8px;
+}
+.emb-stats-card div span { color: var(--text-dim); font-size: 10px; display: block; }
+.emb-stats-card div strong { color: var(--accent); }
+.emb-stats-card .hoop-ok { color: #4ade80 !important; }
+.emb-stats-card .hoop-warn { color: #f87171 !important; }
+.emb-tip {
+  background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 4px; padding: 6px 8px; font-size: 10px; color: var(--text-dim); line-height: 1.4;
+}
+
+
 
 

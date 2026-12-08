@@ -125,6 +125,8 @@ export class PreviewSimulator {
     this.bounds = { minX: 0, maxX: 400, minY: 0, maxY: 400, width: 400, height: 400 };
     this.bedWidth = 400;
     this.bedHeight = 400;
+    this.simMode = 'laser'; // 'laser' | 'embroidery'
+    this.hoop = null;
     this.showTravels = true;
     this.progress = 1.0; // 0..1
     this.playing = false;
@@ -136,6 +138,8 @@ export class PreviewSimulator {
 
   load(gcodeText, { sMax = 1000, bedWidth = 400, bedHeight = 400 } = {}) {
     this.stop();
+    this.simMode = 'laser';
+    this.hoop = null;
     const parsed = parseGcodeToSegments(gcodeText, sMax);
     this.segments = parsed.segments;
     this.bounds = parsed.bounds;
@@ -145,6 +149,36 @@ export class PreviewSimulator {
     this.resize();
     this.render();
     return parsed;
+  }
+
+  loadEmbroidery(plan) {
+    this.stop();
+    this.simMode = 'embroidery';
+    this.hoop = plan.hoop || { width: 200, height: 200, name: 'SQ20b' };
+    const segs = [];
+    let x = 0, y = 0;
+    for (const s of plan.stitches) {
+      if (s.type === 'color') continue;
+      segs.push({
+        x0: x, y0: y, x1: s.x, y1: s.y,
+        rapid: s.type === 'jump',
+        colorHex: s.colorHex || '#38bdf8',
+        powerNorm: 1,
+      });
+      x = s.x; y = s.y;
+    }
+    this.segments = segs;
+    const hw = this.hoop.width / 2;
+    const hh = this.hoop.height / 2;
+    const b = plan.bounds || { minX: -hw, maxX: hw, minY: -hh, maxY: hh };
+    const minX = Math.min(-hw, b.minX);
+    const maxX = Math.max(hw, b.maxX);
+    const minY = Math.min(-hh, b.minY);
+    const maxY = Math.max(hh, b.maxY);
+    this.bounds = { minX, maxX, minY, maxY, width: maxX - minX, height: maxY - minY };
+    this.progress = 1.0;
+    this.resize();
+    this.render();
   }
 
   resize() {
@@ -242,10 +276,28 @@ export class PreviewSimulator {
     let headX = 0, headY = 0;
     let headBurning = false;
 
-    // 1. Rapid travel moves
+    // Draw Elna Hoop outline in embroidery simulation mode
+    if (this.simMode === 'embroidery' && this.hoop) {
+      const hw = this.hoop.width / 2, hh = this.hoop.height / 2;
+      const hx0 = toX(-hw), hy0 = toY(hh);
+      const hx1 = toX(hw), hy1 = toY(-hh);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(34, 197, 94, 0.7)';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(hx0, hy0, hx1 - hx0, hy1 - hy0);
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(34, 197, 94, 0.85)';
+      ctx.font = '11px monospace';
+      ctx.fillText(`Elna 830L · ${this.hoop.name}`, hx0 + 6, hy0 - 6);
+      ctx.restore();
+    }
+
+    // 1. Rapid travel / Jump stitches
     if (this.showTravels) {
-      ctx.strokeStyle = 'rgba(239, 68, 68, 0.35)';
+      ctx.strokeStyle = this.simMode === 'embroidery' ? 'rgba(148, 163, 184, 0.4)' : 'rgba(239, 68, 68, 0.35)';
       ctx.lineWidth = 1;
+      if (this.simMode === 'embroidery') ctx.setLineDash([3, 3]);
       ctx.beginPath();
       for (let i = 0; i < maxSegIdx; i++) {
         const s = this.segments[i];
@@ -254,15 +306,23 @@ export class PreviewSimulator {
         ctx.lineTo(toX(s.x1), toY(s.y1));
       }
       ctx.stroke();
+      ctx.setLineDash([]);
     }
 
-    // 2. Burn moves (shaded by laser power intensity)
-    ctx.lineWidth = Math.max(1.1, Math.min(2.2, scale * 0.12));
+    // 2. Burn moves OR Colored Embroidery Stitches
+    ctx.lineWidth = this.simMode === 'embroidery'
+      ? Math.max(1.3, Math.min(2.6, scale * 0.25))
+      : Math.max(1.1, Math.min(2.2, scale * 0.12));
+    ctx.lineCap = 'round';
     for (let i = 0; i < maxSegIdx; i++) {
       const s = this.segments[i];
       if (s.rapid) continue;
-      const alpha = 0.25 + 0.75 * s.powerNorm;
-      ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
+      if (this.simMode === 'embroidery') {
+        ctx.strokeStyle = s.colorHex || '#38bdf8';
+      } else {
+        const alpha = 0.25 + 0.75 * s.powerNorm;
+        ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
+      }
       ctx.beginPath();
       ctx.moveTo(toX(s.x0), toY(s.y0));
       ctx.lineTo(toX(s.x1), toY(s.y1));

@@ -16,6 +16,7 @@ import { PreviewSimulator, parseGcodeToSegments } from './preview.js';
 import { buildPatternTiles, makeRegistrationMark, computePrintCutAlignment } from './printcut.js';
 import { CameraManager } from './camera.js';
 import { getLang, setLang, t, getLayerDisplayName, getMaterialDisplay } from './i18n.js';
+import { ELNA_830L_HOOPS, generateEmbroideryPlan, encodeJEF, encodeDST, decodeJEF } from './embroidery.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -40,6 +41,16 @@ function formatDuration(sec) {
 
 function downloadFile(content, filename, mime = 'text/plain;charset=utf-8') {
   const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadBinaryFile(u8, filename) {
+  const blob = new Blob([u8], { type: 'application/octet-stream' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -396,6 +407,7 @@ function applyLanguage() {
   renderLayersPanel();
   renderMaterialsList();
   updateLaserStatusUI();
+  setAppMode(store.state.appMode, false);
 }
 
 document.querySelectorAll('.tool-btn').forEach(btn => {
@@ -464,12 +476,16 @@ function renderLayersPanel() {
     const tr = document.createElement('tr');
     if (layer.id === activeId) tr.classList.add('selected');
 
-    const modeLabel = layer.isTool ? 'Tool' : layer.mode.toUpperCase();
+    const isEmb = store.state.appMode === 'embroidery';
+    const emb = layer.emb || {};
+    const modeLabel = layer.isTool ? 'Tool' : (isEmb ? (emb.stitchType || 'running').toUpperCase() : layer.mode.toUpperCase());
+    const col3 = layer.isTool ? '—' : (isEmb ? `${emb.stitchLength ?? 2.5}mm` : layer.speed);
+    const col4 = layer.isTool ? '—' : (isEmb ? `${emb.density ?? 0.42}` : `${layer.maxPower}%`);
     tr.innerHTML = `
       <td><span class="swatch-dot" style="background:${layer.color}"></span>${layer.id}</td>
       <td>${modeLabel}</td>
-      <td>${layer.isTool ? '—' : layer.speed}</td>
-      <td>${layer.isTool ? '—' : layer.maxPower + '%'}</td>
+      <td>${col3}</td>
+      <td>${col4}</td>
       <td><input type="checkbox" class="chk-out" ${layer.output ? 'checked' : ''} ${layer.isTool ? 'disabled' : ''}></td>
       <td><input type="checkbox" class="chk-show" ${layer.show ? 'checked' : ''}></td>
       <td><button class="layer-del-btn" title="${t('th_del')}">🗑</button></td>
@@ -534,6 +550,19 @@ function renderLayersPanel() {
   const showImage = !isTool && cur.mode === 'image';
   $('le-fill-opts').style.display = showFill ? 'block' : 'none';
   $('le-image-opts').style.display = showImage ? 'block' : 'none';
+
+  // Populate Embroidery Layer fields
+  if (!cur.emb) {
+    cur.emb = { stitchType: 'running', stitchLength: 2.5, density: 0.42, satinWidth: 3.2, angle: 0, pullComp: 0.25, underlay: true };
+  }
+  $('le-emb-type').disabled = isTool;
+  $('le-emb-type').value = cur.emb.stitchType || 'running';
+  $('le-emb-len').value = cur.emb.stitchLength ?? 2.5;
+  $('le-emb-density').value = cur.emb.density ?? 0.42;
+  $('le-emb-satinw').value = cur.emb.satinWidth ?? 3.2;
+  $('le-emb-angle').value = cur.emb.angle ?? 0;
+  $('le-emb-pull').value = cur.emb.pullComp ?? 0.25;
+  $('le-emb-underlay').checked = cur.emb.underlay !== false;
 }
 
 function bindLayerEditor() {
@@ -583,6 +612,158 @@ function bindLayerEditor() {
   $('btn-layer-down').addEventListener('click', () => moveOrder(1));
   $('btn-layer-delete').addEventListener('click', () => {
     handleDeleteLayer(store.state.editor.activeLayerId);
+  });
+
+  // Embroidery Layer Controls
+  const bindEmbVal = (id, prop, isNum = true, isCheck = false) => {
+    const el = $(id);
+    const ev = el.type === 'number' ? 'input' : 'change';
+    el.addEventListener(ev, () => {
+      const layer = store.state.layers[store.state.editor.activeLayerId];
+      if (!layer || layer.isTool) return;
+      if (!layer.emb) layer.emb = {};
+      layer.emb[prop] = isCheck ? el.checked : (isNum ? Number(el.value) : el.value);
+      renderLayersPanel();
+      updateEmbroideryStatsUI();
+      cad.render();
+    });
+  };
+  bindEmbVal('le-emb-type', 'stitchType', false);
+  bindEmbVal('le-emb-len', 'stitchLength', true);
+  bindEmbVal('le-emb-density', 'density', true);
+  bindEmbVal('le-emb-satinw', 'satinWidth', true);
+  bindEmbVal('le-emb-angle', 'angle', true);
+  bindEmbVal('le-emb-pull', 'pullComp', true);
+  bindEmbVal('le-emb-underlay', 'underlay', false, true);
+}
+
+// ---------- Laser <-> Embroidery Mode Switcher & Elna eXpressive 830L Panel ----------
+function updateEmbroideryStatsUI() {
+  const el = $('emb-live-stats');
+  if (!el || store.state.appMode !== 'embroidery') return;
+  const plan = generateEmbroideryPlan(store.state);
+  const s = plan.stats;
+  const isEn = getLang() === 'en';
+  el.innerHTML = `
+    <div><span>${isEn ? 'Stitches' : 'Impunsaturi'}</span><strong>${s.stitchCount.toLocaleString()}</strong></div>
+    <div><span>${isEn ? 'Thread Colors' : 'Culori ata'}</span><strong>${s.colorCount}</strong></div>
+    <div><span>${isEn ? 'Size (mm)' : 'Dimensiune'}</span><strong class="${s.fitsHoop ? 'hoop-ok' : 'hoop-warn'}">${s.widthMm.toFixed(1)}×${s.heightMm.toFixed(1)} ${s.fitsHoop ? '✓' : '⚠'}</strong></div>
+    <div><span>${isEn ? 'Est. Time (700 SPM)' : 'Timp (700 SPM)'}</span><strong>${formatDuration(s.estimatedSec)}</strong></div>
+    <div><span>${isEn ? 'Est. Thread' : 'Ata estimata'}</span><strong>${s.threadLengthM.toFixed(1)} m</strong></div>
+    <div><span>${isEn ? 'Jumps' : 'Salturi'}</span><strong>${s.jumpCount}</strong></div>
+  `;
+}
+
+function setAppMode(mode, fit = true) {
+  if (mode !== 'laser' && mode !== 'embroidery') return;
+  store.state.appMode = mode;
+  const isEmb = mode === 'embroidery';
+
+  $('btn-mode-laser').classList.toggle('active', !isEmb);
+  $('btn-mode-emb').classList.toggle('active', isEmb);
+  $('btn-export-gcode').classList.toggle('hidden', isEmb);
+  $('btn-export-jef-top').classList.toggle('hidden', !isEmb);
+
+  $('le-laser-box').classList.toggle('hidden', isEmb);
+  $('le-emb-box').classList.toggle('hidden', !isEmb);
+  $('laser-machine-box').style.display = isEmb ? 'none' : 'flex';
+  $('emb-machine-box').classList.toggle('hidden', !isEmb);
+
+  // Update tab label ("Laser" -> "Elna 830L" in Embroidery mode)
+  const cLaser = document.querySelector('[data-ctab="laser"]');
+  const sLaser = document.querySelector('[data-ltab="laser"]');
+  if (cLaser) cLaser.textContent = isEmb ? 'Elna' : t('tab_laser');
+  if (sLaser) sLaser.textContent = isEmb ? 'Elna 830L' : t('tab_laser');
+
+  renderLayersPanel();
+  updateEmbroideryStatsUI();
+  if (fit) cad.fitBed();
+  else cad.render();
+}
+
+function exportEmbroideryFile(format = 'jef') {
+  const plan = generateEmbroideryPlan(store.state);
+  if (!plan.stitches.length) {
+    showToast(getLang() === 'en' ? 'No active vector shapes to export for embroidery.' : 'Nu exista forme vectoriale active pentru broderie.');
+    return;
+  }
+  const baseName = (store.state.projectName || 'broderie').replace(/[^a-z0-9_-]/gi, '_');
+  if (format === 'dst') {
+    const bytes = encodeDST(plan, baseName);
+    downloadBinaryFile(bytes, `${baseName}.dst`);
+    showToast(`Exportat ${baseName}.dst (${plan.stats.stitchCount.toLocaleString()} impunsaturi).`);
+  } else {
+    const bytes = encodeJEF(plan);
+    downloadBinaryFile(bytes, `${baseName}.jef`);
+    showToast(`Exportat ${baseName}.jef pentru Elna 830L (${plan.stats.stitchCount.toLocaleString()} impunsaturi, ${plan.hoop.id}).`);
+  }
+}
+
+function openEmbroideryPreview(overridePlan = null) {
+  const plan = overridePlan || generateEmbroideryPlan(store.state);
+  if (!plan.stitches.length) {
+    showToast(getLang() === 'en' ? 'No stitches to simulate.' : 'Nu exista impunsaturi de simulat.');
+    return;
+  }
+  const s = plan.stats;
+  const isEn = getLang() === 'en';
+  document.querySelector('#modal-preview .modal-head h3').textContent = t('emb_sim_title');
+  $('prev-travels-lbl').textContent = t('emb_prev_jumps');
+  $('prev-export').textContent = t('emb_btn_jef');
+  $('prev-export').dataset.exportKind = 'jef';
+  $('prev-export-dst').classList.remove('hidden');
+
+  $('preview-stats').innerHTML = `
+    <span>🧵 ${isEn ? 'Stitches' : 'Impunsaturi'}: <strong>${s.stitchCount.toLocaleString()}</strong></span>
+    <span>🎨 ${isEn ? 'Colors' : 'Culori'}: <strong>${s.colorCount}</strong></span>
+    <span>⏱ ${isEn ? 'Time' : 'Timp'}: <strong>${formatDuration(s.estimatedSec)}</strong></span>
+    <span>📏 ${isEn ? 'Thread' : 'Ata'}: <strong>${s.threadLengthM.toFixed(1)} m</strong></span>
+    <span style="color:${s.fitsHoop ? '#4ade80' : '#f87171'};">📐 ${plan.hoop.id}: <strong>${s.widthMm.toFixed(1)}×${s.heightMm.toFixed(1)} mm ${s.fitsHoop ? '✓' : '⚠'}</strong></span>
+  `;
+  openModal('modal-preview');
+  setTimeout(() => {
+    simulator.showTravels = $('prev-travels').checked;
+    simulator.loadEmbroidery(plan);
+    $('prev-slider').value = '1000';
+    $('prev-play').textContent = '▶ Play';
+  }, 30);
+}
+
+function bindEmbroideryControls() {
+  const hoopSel = $('emb-hoop-select');
+  hoopSel.innerHTML = '';
+  for (const h of ELNA_830L_HOOPS) {
+    const opt = document.createElement('option');
+    opt.value = h.id;
+    opt.textContent = h.name;
+    if (h.id === store.state.embroidery.hoopId) opt.selected = true;
+    hoopSel.appendChild(opt);
+  }
+  hoopSel.addEventListener('change', (e) => {
+    store.state.embroidery.hoopId = e.target.value;
+    updateEmbroideryStatsUI();
+    cad.fitBed();
+  });
+
+  $('btn-mode-laser').addEventListener('click', () => setAppMode('laser'));
+  $('btn-mode-emb').addEventListener('click', () => setAppMode('embroidery'));
+  $('btn-export-jef-top').addEventListener('click', () => exportEmbroideryFile('jef'));
+  $('btn-emb-export-jef').addEventListener('click', () => exportEmbroideryFile('jef'));
+  $('btn-emb-export-dst').addEventListener('click', () => exportEmbroideryFile('dst'));
+  $('prev-export-dst').addEventListener('click', () => exportEmbroideryFile('dst'));
+  $('btn-emb-sim').addEventListener('click', () => openEmbroideryPreview());
+
+  $('btn-emb-center-hoop').addEventListener('click', () => {
+    const targets = store.getSelectedObjects().length ? store.getSelectedObjects() : store.state.objects;
+    if (!targets.length) return;
+    store.pushHistory();
+    const b = getCombinedBounds(targets);
+    const dx = store.state.machine.bedWidth / 2 - b.cx;
+    const dy = store.state.machine.bedHeight / 2 - b.cy;
+    for (const o of targets) { o.cx += dx; o.cy += dy; }
+    store.notify('transform');
+    cad.fitBed();
+    showToast(getLang() === 'en' ? 'Centered in Elna 830L hoop.' : 'Centrat in ghergheful Elna 830L.');
   });
 }
 
@@ -1307,6 +1488,40 @@ async function handleFiles(fileList) {
         store.addObjects(objs);
         cad.fitSelection();
         showToast(`Importat DXF: ${objs.length} strat(uri) din ${file.name}`);
+      } else if (ext === 'jef') {
+        const buf = await file.arrayBuffer();
+        const decoded = decodeJEF(buf);
+        const hoop = ELNA_830L_HOOPS.find(h => h.id === store.state.embroidery.hoopId) || ELNA_830L_HOOPS[1];
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, stitchCount = 0, jumpCount = 0, distSum = 0;
+        let px = 0, py = 0;
+        for (const s of decoded.stitches) {
+          if (s.x < minX) minX = s.x;
+          if (s.x > maxX) maxX = s.x;
+          if (s.y < minY) minY = s.y;
+          if (s.y > maxY) maxY = s.y;
+          if (s.type === 'stitch') { stitchCount++; distSum += Math.hypot(s.x - px, s.y - py); }
+          if (s.type === 'jump') jumpCount++;
+          px = s.x; py = s.y;
+        }
+        const widthMm = isFinite(minX) ? (maxX - minX) : 0;
+        const heightMm = isFinite(minY) ? (maxY - minY) : 0;
+        openEmbroideryPreview({
+          hoop,
+          colors: decoded.colors,
+          stitches: decoded.stitches,
+          bounds: { minX: isFinite(minX) ? minX : 0, maxX: isFinite(maxX) ? maxX : 0, minY: isFinite(minY) ? minY : 0, maxY: isFinite(maxY) ? maxY : 0 },
+          stats: {
+            stitchCount,
+            jumpCount,
+            colorCount: decoded.colorCount,
+            threadLengthM: (distSum * 1.35) / 1000,
+            estimatedSec: (stitchCount / 700) * 60 + Math.max(0, decoded.colorCount - 1) * 35,
+            widthMm,
+            heightMm,
+            fitsHoop: widthMm <= hoop.width + 0.5 && heightMm <= hoop.height + 0.5,
+          },
+        });
+        showToast(`Previzualizare JEF "${file.name}" (${stitchCount.toLocaleString()} impunsaturi).`);
       } else if (['nc', 'gcode', 'gc', 'tap'].includes(ext)) {
         const txt = await file.text();
         pendingGcodeFile = { name: file.name, text: txt };
@@ -1367,6 +1582,12 @@ function openPreviewModal(overrideGcode = null) {
     gcodeText = result.gcode;
     stats = result.stats;
   }
+
+  document.querySelector('#modal-preview .modal-head h3').textContent = t('mod_preview_title');
+  $('prev-travels-lbl').textContent = t('mod_prev_travels');
+  $('prev-export').textContent = t('mod_prev_save');
+  $('prev-export').dataset.exportKind = 'gcode';
+  $('prev-export-dst').classList.add('hidden');
 
   const s = stats;
   $('preview-stats').innerHTML = `
@@ -1505,9 +1726,15 @@ function bindAllActions() {
     showToast(`G-code exportat (${res.stats.lineCount} linii, ~${formatDuration(res.stats.estimatedSec)}).`);
   };
   $('btn-export-gcode').addEventListener('click', exportGcode);
-  $('prev-export').addEventListener('click', exportGcode);
+  $('prev-export').addEventListener('click', () => {
+    if ($('prev-export').dataset.exportKind === 'jef') exportEmbroideryFile('jef');
+    else exportGcode();
+  });
 
-  $('btn-preview').addEventListener('click', () => openPreviewModal());
+  $('btn-preview').addEventListener('click', () => {
+    if (store.state.appMode === 'embroidery') openEmbroideryPreview();
+    else openPreviewModal();
+  });
 
   // External G-code Runner & Import Choice Modal
   $('btn-run-gcode-file').addEventListener('click', () => $('file-run-gcode').click());
@@ -2070,6 +2297,7 @@ store.subscribe((state, event) => {
   renderPalette();
   renderLayersPanel();
   updatePropertiesBar();
+  if (state.appMode === 'embroidery') updateEmbroideryStatsUI();
   if (event === 'tool') setTool(state.editor.tool);
   cad.render();
 });
@@ -2077,6 +2305,7 @@ store.subscribe((state, event) => {
 loadUiLayout();
 bindLayoutControls();
 bindLayerEditor();
+bindEmbroideryControls();
 bindMaterialFilters();
 bindPropertiesBar();
 bindPrintCut();
@@ -2090,6 +2319,6 @@ updatePropertiesBar();
 updateLaserStatusUI();
 applyUiLayout();
 applyLanguage();
-cad.fitBed();
+setAppMode(store.state.appMode || 'laser', true);
 
 appendConsole('sys', 'LaserBurn Studio pregatit (Profil Mecpow X5 Pro 30W/33W, 600×600mm). Apasa Tab pentru a ascunde/afisa panoul dreapta.');

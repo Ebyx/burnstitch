@@ -16,6 +16,7 @@ import {
   inspectGeometryAtPoint,
 } from './geometry.js';
 import { getLang } from './i18n.js';
+import { ELNA_830L_HOOPS } from './embroidery.js';
 import { buildVectorText } from './font.js';
 import { processRasterImage } from './importers.js';
 
@@ -91,12 +92,24 @@ export class CadCanvas {
   }
 
   fitBed() {
-    const { bedWidth, bedHeight } = store.state.machine;
+    const { machine, appMode, embroidery } = store.state;
     const availW = Math.max(100, this.viewW - RULER_SIZE - 48);
     const availH = Math.max(100, this.viewH - RULER_SIZE - 48);
-    this.zoom = Math.min(availW / bedWidth, availH / bedHeight);
-    this.panX = RULER_SIZE + (this.viewW - RULER_SIZE - bedWidth * this.zoom) / 2;
-    this.panY = RULER_SIZE + (this.viewH - RULER_SIZE + bedHeight * this.zoom) / 2;
+
+    if (appMode === 'embroidery') {
+      const hoop = ELNA_830L_HOOPS.find(h => h.id === embroidery.hoopId) || ELNA_830L_HOOPS[1];
+      const cx = machine.bedWidth / 2;
+      const cy = machine.bedHeight / 2;
+      this.zoom = Math.min(availW / (hoop.width + 20), availH / (hoop.height + 20));
+      this.panX = RULER_SIZE + (this.viewW - RULER_SIZE) / 2 - cx * this.zoom;
+      this.panY = RULER_SIZE + (this.viewH - RULER_SIZE) / 2 + cy * this.zoom;
+      this.render();
+      return;
+    }
+
+    this.zoom = Math.min(availW / machine.bedWidth, availH / machine.bedHeight);
+    this.panX = RULER_SIZE + (this.viewW - RULER_SIZE - machine.bedWidth * this.zoom) / 2;
+    this.panY = RULER_SIZE + (this.viewH - RULER_SIZE + machine.bedHeight * this.zoom) / 2;
     this.render();
   }
 
@@ -1064,10 +1077,60 @@ export class CadCanvas {
       ctx.stroke();
     }
 
-    // Bed border
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(bedX, bedY, bedW, bedH);
+    // Bed border (or Elna eXpressive 830L Embroidery Hoop frame!)
+    if (store.state.appMode === 'embroidery') {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bedX, bedY, bedW, bedH);
+
+      const hoop = ELNA_830L_HOOPS.find(h => h.id === store.state.embroidery.hoopId) || ELNA_830L_HOOPS[1];
+      const hCx = machine.bedWidth / 2;
+      const hCy = machine.bedHeight / 2;
+      const hMinX = hCx - hoop.width / 2, hMaxX = hCx + hoop.width / 2;
+      const hMinY = hCy - hoop.height / 2, hMaxY = hCy + hoop.height / 2;
+
+      const activeObjs = objects.filter(o => {
+        const l = layers[o.layerId];
+        return l && !l.isTool && l.output && l.show && o.type !== 'image';
+      });
+      const ob = getCombinedBounds(activeObjs);
+      const fits = !ob || (ob.width <= hoop.width + 0.5 && ob.height <= hoop.height + 0.5 &&
+        ob.minX >= hMinX - 0.5 && ob.maxX <= hMaxX + 0.5 && ob.minY >= hMinY - 0.5 && ob.maxY <= hMaxY + 0.5);
+
+      const hTL = this.worldToScreen(hMinX, hMaxY);
+      const hBR = this.worldToScreen(hMaxX, hMinY);
+      const hwPx = hBR.x - hTL.x, hhPx = hBR.y - hTL.y;
+
+      ctx.save();
+      ctx.fillStyle = fits ? 'rgba(34, 197, 94, 0.04)' : 'rgba(239, 68, 68, 0.06)';
+      ctx.fillRect(hTL.x, hTL.y, hwPx, hhPx);
+      ctx.strokeStyle = fits ? '#22c55e' : '#ef4444';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash(fits ? [] : [8, 5]);
+      ctx.strokeRect(hTL.x, hTL.y, hwPx, hhPx);
+      ctx.setLineDash([]);
+
+      // Hoop Center Crosshair
+      const hCenterS = this.worldToScreen(hCx, hCy);
+      ctx.strokeStyle = 'rgba(34, 197, 94, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(hCenterS.x - 10, hCenterS.y); ctx.lineTo(hCenterS.x + 10, hCenterS.y);
+      ctx.moveTo(hCenterS.x, hCenterS.y - 10); ctx.lineTo(hCenterS.x, hCenterS.y + 10);
+      ctx.stroke();
+
+      // Hoop Header Badge
+      const badge = `🧵 Elna 830L · ${hoop.id} (${hoop.width}×${hoop.height} mm)${fits ? '' : ' — ⚠ EXCEEDS HOOP'}`;
+      ctx.font = 'bold 11px monospace';
+      ctx.fillStyle = fits ? '#86efac' : '#fca5a5';
+      ctx.textAlign = 'left';
+      ctx.fillText(badge, hTL.x + 6, hTL.y - 7);
+      ctx.restore();
+    } else {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(bedX, bedY, bedW, bedH);
+    }
 
     // Machine Home Origin Marker (0,0)
     const homePos = machine.originCorner === 'top-left'
@@ -1487,10 +1550,26 @@ export class CadCanvas {
 
     ctx.save();
     ctx.strokeStyle = isSelected ? '#60a5fa' : layer.color;
-    ctx.lineWidth = isSelected ? 2.2 : 1.5;
+    const isEmb = store.state.appMode === 'embroidery';
+    const stType = layer.emb?.stitchType || 'running';
+
+    if (isEmb && !layer.isTool) {
+      if (stType === 'satin' || stType === 'applique') {
+        ctx.lineWidth = Math.max(2.5, Math.min(14, (layer.emb?.satinWidth || 3.2) * this.zoom * 0.7));
+      } else if (stType === 'triple') {
+        ctx.lineWidth = isSelected ? 3.0 : 2.4;
+      } else {
+        ctx.lineWidth = isSelected ? 2.2 : 1.6;
+        if (stType === 'running') ctx.setLineDash([5, 3]);
+      }
+    } else {
+      ctx.lineWidth = isSelected ? 2.2 : 1.5;
+    }
     if (layer.isTool) ctx.setLineDash([6, 4]);
 
-    const showFill = (layer.mode === 'fill' || layer.mode === 'fill+line') && !layer.isTool;
+    const showFill = isEmb
+      ? (stType === 'tatami' && !layer.isTool)
+      : ((layer.mode === 'fill' || layer.mode === 'fill+line') && !layer.isTool);
 
     ctx.beginPath();
     for (const sp of polys) {

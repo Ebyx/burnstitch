@@ -15,6 +15,12 @@
         <span class="brand-name">LaserBurn</span>
       </div>
 
+      <!-- MODE SWITCHER: Laser (Mecpow X5 Pro) <-> Embroidery (Elna eXpressive 830L) -->
+      <div class="mode-switch" title="Comuta intre Mod Laser si Mod Broderie (modelul ramane pe canvas)">
+        <button id="btn-mode-laser" class="mode-btn active" data-i18n="tb_mode_laser">🔥 Laser</button>
+        <button id="btn-mode-emb" class="mode-btn" data-i18n="tb_mode_emb">🧵 Broderie</button>
+      </div>
+
       <div class="top-group">
         <button id="btn-new" class="tb-btn icon-only" data-i18n-title="tb_new" title="Proiect Nou">📄</button>
         <button id="btn-open" class="tb-btn icon-only" data-i18n-title="tb_open" title="Deschide Proiect (.lburn, .lbrn2, .lbrn)">📂</button>
@@ -22,7 +28,8 @@
         <span class="sep"></span>
         <button id="btn-import" class="tb-btn accent" data-i18n="tb_import" data-i18n-title="tb_import_title" title="Importa SVG, DXF, LightBurn (.lbrn2/.lbrn), G-code, Foto">📥 Import</button>
         <button id="btn-export-gcode" class="tb-btn" data-i18n="tb_gcode" data-i18n-title="tb_gcode_title" title="Exporta fisier G-code (.nc)">⚡ G-code</button>
-        <button id="btn-preview" class="tb-btn primary" data-i18n="tb_sim" data-i18n-title="tb_sim_title" title="Previzualizare traseu & simulator laser">▶ Simulare</button>
+        <button id="btn-export-jef-top" class="tb-btn emb-accent hidden" data-i18n="tb_export_jef" data-i18n-title="tb_export_jef_title" title="Exporta fisier .JEF (Elna 830L)">🧵 Export .JEF</button>
+        <button id="btn-preview" class="tb-btn primary" data-i18n="tb_sim" data-i18n-title="tb_sim_title" title="Previzualizare traseu & simulator">▶ Simulare</button>
       </div>
 
       <div class="top-group">
@@ -205,6 +212,8 @@
                 </div>
               </div>
 
+              <!-- LASER LAYER SETTINGS -->
+              <div id="le-laser-box">
               <div class="le-grid">
                 <label><span data-i18n="le_mode">Mod operare</span>
                   <select id="le-mode">
@@ -233,7 +242,9 @@
 
               <!-- Fill-specific settings -->
               <div class="le-sub" id="le-fill-opts">
-                <div class="le-grid">
+                <!-- LASER LAYER SETTINGS -->
+              <div id="le-laser-box">
+              <div class="le-grid">
                   <label><span data-i18n="le_interval">Interval linii (mm)</span>
                     <input type="number" id="le-interval" min="0.03" max="5" step="0.01" />
                   </label>
@@ -250,7 +261,9 @@
 
               <!-- Image-specific settings -->
               <div class="le-sub" id="le-image-opts">
-                <div class="le-grid">
+                <!-- LASER LAYER SETTINGS -->
+              <div id="le-laser-box">
+              <div class="le-grid">
                   <label><span data-i18n="le_dither">Algoritm Dither</span>
                     <select id="le-dither">
                       <option value="floyd" data-i18n="le_dither_floyd">Floyd-Steinberg</option>
@@ -279,6 +292,38 @@
               <div class="le-footer">
                 <label class="chk-row"><input type="checkbox" id="le-air" /> <span data-i18n="le_air">Air Assist (M8/M9)</span></label>
                 <label class="chk-row"><span data-i18n="le_zstep">Z/pas</span> <input type="number" id="le-zstep" step="0.2" class="tiny-input" /> mm</label>
+              </div>
+              </div>
+
+              <!-- EMBROIDERY LAYER SETTINGS (Elna eXpressive 830L) -->
+              <div id="le-emb-box" class="hidden">
+                <div class="le-grid">
+                  <label class="span-2"><span data-i18n="emb_stitch_type">Tip cusatura</span>
+                    <select id="le-emb-type">
+                      <option value="running" data-i18n="emb_st_running">Running (Cusatura simpla)</option>
+                      <option value="triple" data-i18n="emb_st_triple">Triple / Bean (Contur gros)</option>
+                      <option value="satin" data-i18n="emb_st_satin">Satin (Cordon / Zig-zag)</option>
+                      <option value="tatami" data-i18n="emb_st_tatami">Tatami Fill (Umplere densa)</option>
+                      <option value="applique" data-i18n="emb_st_applique">Appliqué (Plasare + Fixare + Satin)</option>
+                    </select>
+                  </label>
+                  <label><span data-i18n="emb_stitch_len">Pas ac (mm)</span>
+                    <input type="number" id="le-emb-len" min="0.8" max="7.0" step="0.2" />
+                  </label>
+                  <label><span data-i18n="emb_density">Densitate (mm)</span>
+                    <input type="number" id="le-emb-density" min="0.25" max="2.0" step="0.05" />
+                  </label>
+                  <label><span data-i18n="emb_satin_w">Latime Satin (mm)</span>
+                    <input type="number" id="le-emb-satinw" min="1.2" max="10.0" step="0.2" />
+                  </label>
+                  <label><span data-i18n="emb_angle">Unghi cusatura (°)</span>
+                    <input type="number" id="le-emb-angle" min="0" max="180" step="15" />
+                  </label>
+                  <label><span data-i18n="emb_pull_comp">Pull Comp (mm)</span>
+                    <input type="number" id="le-emb-pull" min="0" max="1.5" step="0.05" />
+                  </label>
+                  <label class="chk-row" style="align-self:end;padding-bottom:4px;"><input type="checkbox" id="le-emb-underlay" /> <span data-i18n="emb_underlay">Underlay (Stabilizare)</span></label>
+                </div>
               </div>
             </div>
           </div>
@@ -316,8 +361,10 @@
             <button class="panel-collapse-btn" data-collapse="panel-laser" title="Collapse/Expand">▾</button>
           </div>
 
-          <!-- Laser Tab -->
+          <!-- Laser / Embroidery Machine Tab -->
           <div class="tab-pane active" id="ltab-laser">
+            <!-- LASER MACHINE CONTROLS (Mecpow X5 Pro) -->
+            <div id="laser-machine-box" style="display:flex;flex-direction:column;gap:7px;">
             <div class="usb-row">
               <button id="btn-connect" class="btn primary full" data-i18n="btn_connect">🔌 Conecteaza Laser USB (GRBL)</button>
             </div>
@@ -383,6 +430,38 @@
                 <button data-origin="tl"></button><button data-origin="tc"></button><button data-origin="tr"></button>
                 <button data-origin="ml"></button><button data-origin="mc"></button><button data-origin="mr"></button>
                 <button data-origin="bl" class="active"></button><button data-origin="bc"></button><button data-origin="br"></button>
+              </div>
+            </div>
+            </div>
+
+            <!-- EMBROIDERY MACHINE CONTROLS (Elna eXpressive 830L) -->
+            <div id="emb-machine-box" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+              <div class="emb-banner">
+                <strong>🧵 Elna eXpressive 830L</strong>
+                <small>Format nativ .JEF (USB) + .DST</small>
+              </div>
+
+              <div class="emb-hoop-row">
+                <label style="flex:1;display:flex;flex-direction:column;gap:3px;font-size:10px;color:var(--text-dim);">
+                  <span data-i18n="emb_hoop_lbl">Gherghef Elna eXpressive 830L:</span>
+                  <select id="emb-hoop-select"></select>
+                </label>
+              </div>
+
+              <div style="display:flex;gap:5px;align-items:center;">
+                <button id="btn-emb-center-hoop" class="btn full" data-i18n="emb_center_hoop">⌖ Centreaza in Gherghef</button>
+              </div>
+
+              <div id="emb-live-stats" class="emb-stats-card"></div>
+
+              <div style="display:flex;flex-direction:column;gap:5px;">
+                <button id="btn-emb-sim" class="btn primary full" data-i18n="emb_btn_sim">▶ Simulare Broderie</button>
+                <button id="btn-emb-export-jef" class="btn success full" data-i18n="emb_btn_jef">💾 Export .JEF (Elna 830L)</button>
+                <button id="btn-emb-export-dst" class="btn full" data-i18n="emb_btn_dst">💾 Export .DST (Universal)</button>
+              </div>
+
+              <div class="emb-tip" data-i18n-html="emb_applique_tip">
+                💡 <strong>Appliqué Laser + Broderie:</strong> seteaza stratul pe <em>Appliqué</em>, exporta <strong>.JEF</strong> pentru Elna 830L, apoi comuta pe <strong>🔥 Laser</strong> si exporta G-code pentru Mecpow X5 Pro!
               </div>
             </div>
           </div>
@@ -478,7 +557,7 @@
   </div>
 
   <!-- HIDDEN FILE INPUTS -->
-  <input type="file" id="file-import" accept=".svg,.dxf,.lbrn2,.lbrn,.nc,.gcode,.gc,.tap,.png,.jpg,.jpeg,.bmp,.webp" multiple hidden />
+  <input type="file" id="file-import" accept=".svg,.dxf,.lbrn2,.lbrn,.jef,.nc,.gcode,.gc,.tap,.png,.jpg,.jpeg,.bmp,.webp" multiple hidden />
   <input type="file" id="file-open-project" accept=".lburn,.lbrn2,.lbrn,.json" hidden />
   <input type="file" id="file-run-gcode" accept=".nc,.gcode,.gc,.tap,.txt" hidden />
 
@@ -504,8 +583,9 @@
             <option value="120">120x</option>
           </select>
         </label>
-        <label class="chk-row"><input type="checkbox" id="prev-travels" checked /> <span data-i18n="mod_prev_travels">Arata deplasari (G0)</span></label>
+        <label class="chk-row"><input type="checkbox" id="prev-travels" checked /> <span id="prev-travels-lbl" data-i18n="mod_prev_travels">Arata deplasari (G0)</span></label>
         <button id="prev-export" class="btn success" data-i18n="mod_prev_save">💾 Salveaza G-code</button>
+        <button id="prev-export-dst" class="btn hidden">💾 .DST</button>
       </div>
     </div>
   </div>

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createInitialState, MATERIAL_PRESETS, store } from '../src/state.js';
 import { setLang, t, getMaterialDisplay } from '../src/i18n.js';
+import { ELNA_830L_HOOPS, generateEmbroideryPlan, encodeJEF, decodeJEF, encodeDST } from '../src/embroidery.js';
 import { buildVectorText } from '../src/font.js';
 import {
   getWorldPolylines,
@@ -274,7 +275,45 @@ assert.ok(snapLeftEdge && snapLeftEdge.kind === 'edge' && Math.abs(snapLeftEdge.
 const snapOppositeEdge = findSnapAlongRay(40, 112, 0, 158.5, 118, [rrObj], state.layers, 5);
 assert.ok(snapOppositeEdge && Math.abs(snapOppositeEdge.x - 160) < 0.01 && Math.abs(snapOppositeEdge.y - 112) < 0.01);
 
-console.log('16. Verificare fisiere HTML, CSS & Launcher...');
+console.log('16. Verificare Motor Broderie Elna eXpressive 830L (Running, Satin, Tatami, Applique + Export binar .JEF & .DST)...');
+assert.equal(ELNA_830L_HOOPS.length, 4, 'Must include all 4 official Elna 830L hoops');
+assert.equal(ELNA_830L_HOOPS[0].width, 200);
+assert.equal(ELNA_830L_HOOPS[0].height, 360);
+
+const embState = createInitialState();
+embState.appMode = 'embroidery';
+embState.embroidery.hoopId = 'SQ20b';
+embState.layers.C03.emb.stitchType = 'tatami';
+embState.layers.C02.emb.stitchType = 'applique';
+embState.layers.C00.emb.stitchType = 'running';
+embState.objects.push(
+  { id: 'e1', type: 'rect', layerId: 'C02', cx: 300, cy: 300, w: 80, h: 50, rx: 6, rotation: 0 },
+  { id: 'e2', type: 'ellipse', layerId: 'C03', cx: 280, cy: 300, w: 20, h: 20, rotation: 0 },
+  { id: 'e3', type: 'text', layerId: 'C00', text: 'ELNA', fontSize: 12, cx: 315, cy: 300, w: 34, h: 12, rotation: 0 },
+);
+const embPlan = generateEmbroideryPlan(embState);
+assert.ok(embPlan.stats.stitchCount > 300, `Expected >300 stitches, got ${embPlan.stats.stitchCount}`);
+// 1 color (C00) + 3 colors (C02 Applique: Placement + Tack-Down + Satin) + 1 color (C03 Tatami) = 5 thread stops!
+assert.equal(embPlan.stats.colorCount, 5, `Expected 5 thread stops (incl. 3-step Applique), got ${embPlan.stats.colorCount}`);
+assert.equal(embPlan.stats.fitsHoop, true, '80x50mm design must fit SQ20b 200x200mm hoop');
+
+// Binary .JEF round-trip encode -> decode verification!
+const jefBytes = encodeJEF(embPlan);
+assert.ok(jefBytes.length > 200, 'JEF binary output should be non-empty');
+assert.equal(jefBytes[jefBytes.length - 2], 0x80, 'JEF must end with 0x80 0x10');
+assert.equal(jefBytes[jefBytes.length - 1], 0x10, 'JEF must end with 0x80 0x10');
+const jefDecoded = decodeJEF(jefBytes);
+assert.equal(jefDecoded.colorCount, 5, 'Decoded JEF color count must match');
+assert.ok(jefDecoded.stitches.filter(s => s.type === 'stitch').length >= embPlan.stats.stitchCount - 5, 'Decoded JEF stitch count must match');
+
+// Binary .DST verification!
+const dstBytes = encodeDST(embPlan, 'ELNA_TEST');
+assert.ok(dstBytes.length > 515, 'DST must have 512-byte header + stitch triplets');
+const dstHeader = new TextDecoder().decode(dstBytes.slice(0, 64));
+assert.ok(dstHeader.startsWith('LA:ELNA_TEST'), 'DST header must start with LA:');
+assert.equal(dstBytes[dstBytes.length - 1], 0xF3, 'DST must end with 0xF3 EOF');
+
+console.log('17. Verificare fisiere HTML, CSS & Launcher...');
 assert.ok(fs.existsSync(path.join(root, 'index.html')));
 assert.ok(fs.existsSync(path.join(root, 'styles.css')));
 assert.ok(fs.existsSync(path.join(root, 'server.js')));

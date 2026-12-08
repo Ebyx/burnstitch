@@ -90,6 +90,16 @@ export function createDefaultLayer(paletteItem, order = 0) {
     gamma: 1.0,                              // 0.2..3.0
     invert: false,
     threshold: 128,                          // 0..255
+    // Embroidery settings (preserved independently when switching Laser <-> Embroidery!)
+    emb: {
+      stitchType: paletteItem.defaultMode === 'fill' ? 'tatami' : 'running', // 'running' | 'triple' | 'satin' | 'tatami' | 'applique'
+      stitchLength: 2.5,
+      density: 0.42,
+      satinWidth: 3.2,
+      angle: 0,
+      pullComp: 0.25,
+      underlay: true,
+    },
   };
 }
 
@@ -106,6 +116,12 @@ export function createInitialState() {
 
   return {
     projectName: 'Proiect Nou',
+    appMode: 'laser', // 'laser' | 'embroidery'
+    embroidery: {
+      machineName: 'Elna eXpressive 830L',
+      hoopId: 'SQ20b', // RE36b (200x360), SQ20b (200x200), RE20b (140x200), SQ14b (140x140)
+      speedSpm: 700,
+    },
     machine: {
       name: 'Mecpow X5 Pro (30W/33W)',
       bedWidth: 600,       // mm (Mecpow X5 Pro working area)
@@ -351,6 +367,8 @@ class Store {
       version: 1,
       app: 'LaserBurn Studio',
       projectName: this.state.projectName,
+      appMode: this.state.appMode,
+      embroidery: this.state.embroidery,
       machine: this.state.machine,
       job: this.state.job,
       layers: this.state.layers,
@@ -372,6 +390,8 @@ class Store {
     }
     this.pushHistory();
     this.state.projectName = data.projectName || 'Proiect';
+    if (data.appMode === 'laser' || data.appMode === 'embroidery') this.state.appMode = data.appMode;
+    if (data.embroidery) Object.assign(this.state.embroidery, data.embroidery);
     if (data.machine) Object.assign(this.state.machine, data.machine);
     if (data.job) Object.assign(this.state.job, data.job);
     if (data.layers) {
