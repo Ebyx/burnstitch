@@ -286,6 +286,27 @@ class Store {
     this.notify('objects');
   }
 
+  deleteLayerObjects(layerId) {
+    const toRemove = this.state.objects.filter(o => o.layerId === layerId);
+    if (!toRemove.length) return 0;
+    this.pushHistory();
+    const removedIds = new Set(toRemove.map(o => o.id));
+    this.state.objects = this.state.objects.filter(o => o.layerId !== layerId);
+    this.state.editor.selectedIds = this.state.editor.selectedIds.filter(id => !removedIds.has(id));
+    // Reset layer settings to clean defaults for that palette color
+    const pal = LAYER_PALETTE.find(p => p.id === layerId);
+    if (pal && this.state.layers[layerId]) {
+      const order = this.state.layers[layerId].order;
+      this.state.layers[layerId] = createDefaultLayer(pal, order);
+    }
+    const remaining = this.getUsedLayers();
+    if (this.state.editor.activeLayerId === layerId) {
+      this.state.editor.activeLayerId = remaining.length ? remaining[0].id : 'C00';
+    }
+    this.notify('layers');
+    return toRemove.length;
+  }
+
   assignLayerToSelected(layerId) {
     this.state.editor.activeLayerId = layerId;
     const selected = this.getSelectedObjects();

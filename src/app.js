@@ -15,6 +15,7 @@ import { CadCanvas } from './canvas.js';
 import { PreviewSimulator, parseGcodeToSegments } from './preview.js';
 import { buildPatternTiles, makeRegistrationMark, computePrintCutAlignment } from './printcut.js';
 import { CameraManager } from './camera.js';
+import { getLang, setLang, t, getLayerDisplayName, getMaterialDisplay } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -126,7 +127,7 @@ const cad = new CadCanvas($('cad-canvas'), {
     showToast(`Mutare cap laser -> X${wx.toFixed(1)} Y${yOut.toFixed(1)}`);
   },
   onTextRequested: (wx, wy) => {
-    const content = prompt('Introdu textul vectorial de gravat:', store.state.editor.textContent || 'LASER');
+    const content = prompt(t('prompt_text'), store.state.editor.textContent || 'LASER');
     if (content === null || !content.trim()) return;
     store.state.editor.textContent = content;
     const h = store.state.editor.textHeight || 20;
@@ -334,21 +335,46 @@ function setTool(tool) {
     btn.classList.toggle('active', btn.dataset.tool === tool);
   });
   $('prop-node-group').style.display = tool === 'node' ? 'flex' : 'none';
-
-  const hints = {
-    select: 'Selectie Stanga→Dreapta (Rosu): doar obiecte intregi | Dreapta→Stanga (Verde): tot ce atinge | Roata: Zoom | Tab: Panou',
-    node: 'Click forma -> Trage noduri albastre | Click punct verde: Adauga nod | Click dreapta / Del: Sterge nod | S: Netezeste curba',
-    line: 'Click succesiv pentru segmente | Click pe primul punct inchide forma | Enter / Dublu-click termina',
-    rect: 'Trage pe masa pentru dreptunghi (Shift = patrat)',
-    ellipse: 'Trage pe masa pentru elipsa (Shift = cerc)',
-    polygon: 'Trage pe masa pentru poligon regulat (Shift = regulat)',
-    text: 'Click pe masa unde vrei sa plasezi textul vectorial',
-    measure: 'Trage intre doua puncte pentru a masura distanta in mm',
-    jog: 'Click oriunde pe masa pentru a muta capul laser la acele coordonate',
-    pan: 'Trage pentru a deplasa vizualizarea mesei',
-  };
-  $('canvas-hint').textContent = hints[tool] || '';
+  $('canvas-hint').textContent = t(`hint_${tool}`) || '';
   cad.render();
+}
+
+// ---------- Bilingual Language Switcher (RO / EN) ----------
+function applyLanguage() {
+  const lang = getLang();
+  document.documentElement.lang = lang;
+  const langBtn = $('btn-lang-toggle');
+  if (langBtn) langBtn.textContent = lang === 'en' ? '🌐 EN' : '🌐 RO';
+
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const key = el.getAttribute('data-i18n');
+    const txt = t(key);
+    if (typeof txt === 'string') el.textContent = txt;
+  });
+  document.querySelectorAll('[data-i18n-html]').forEach(el => {
+    const key = el.getAttribute('data-i18n-html');
+    const html = t(key);
+    if (typeof html === 'string') el.innerHTML = html;
+  });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+    const key = el.getAttribute('data-i18n-placeholder');
+    const val = t(key);
+    if (typeof val === 'string') el.placeholder = val;
+  });
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {
+    const key = el.getAttribute('data-i18n-title');
+    const val = t(key);
+    if (typeof val === 'string') el.title = val;
+  });
+
+  // Update dynamic views
+  $('canvas-hint').textContent = t(`hint_${store.state.editor.tool}`) || '';
+  if (camera.stream) $('btn-cam-start').textContent = t('cam_stop');
+  if (store.state.laser.firing) $('btn-fire-laser').textContent = t('btn_fire_stop');
+  renderPalette();
+  renderLayersPanel();
+  renderMaterialsList();
+  updateLaserStatusUI();
 }
 
 document.querySelectorAll('.tool-btn').forEach(btn => {
@@ -364,7 +390,7 @@ function renderPalette() {
     btn.className = 'pal-swatch' + (store.state.editor.activeLayerId === p.id ? ' active' : '');
     btn.style.backgroundColor = p.color;
     btn.textContent = p.id;
-    btn.title = `${p.name} — Click pentru a atribui obiectelor selectate`;
+    btn.title = `${getLayerDisplayName(p)}`;
     btn.addEventListener('click', () => {
       store.assignLayerToSelected(p.id);
     });
@@ -373,18 +399,47 @@ function renderPalette() {
 }
 
 // ---------- Layers Table & Cut Settings Editor ----------
+function handleDeleteLayer(layerId) {
+  const count = store.state.objects.filter(o => o.layerId === layerId).length;
+  if (!count) {
+    showToast(t('toast_layer_empty', layerId));
+    return;
+  }
+  if (!confirm(t('confirm_del_layer', layerId, count))) return;
+  const removed = store.deleteLayerObjects(layerId);
+  cad.render();
+  showToast(t('toast_layer_deleted', layerId, removed));
+}
+
 function renderLayersPanel() {
   const tbody = $('layers-tbody');
   const used = store.getUsedLayers();
-  const activeId = store.state.editor.activeLayerId;
+  let activeId = store.state.editor.activeLayerId;
 
-  const rows = used.length ? used : [store.state.layers[activeId] || store.state.layers.C00];
-  if (!rows.some(l => l.id === activeId) && store.state.layers[activeId]) {
-    rows.push(store.state.layers[activeId]);
+  // Keep active layer synced to an existing used layer when available
+  if (used.length && !used.some(l => l.id === activeId)) {
+    activeId = used[0].id;
+    store.state.editor.activeLayerId = activeId;
   }
 
   tbody.innerHTML = '';
-  for (const layer of rows) {
+  if (!used.length) {
+    const emptyTr = document.createElement('tr');
+    emptyTr.innerHTML = `<td colspan="7" style="text-align:center;color:var(--text-dim);padding:12px 6px;">${
+      getLang() === 'en' ? 'No active layers — draw or import a file' : 'Niciun strat activ — deseneaza sau importa un fisier'
+    }</td>`;
+    tbody.appendChild(emptyTr);
+    $('layer-editor').style.opacity = '0.5';
+    $('layer-editor').style.pointerEvents = 'none';
+    $('le-title').textContent = getLang() === 'en' ? 'No layer selected' : 'Niciun strat';
+    $('le-swatch').style.background = 'transparent';
+    return;
+  }
+
+  $('layer-editor').style.opacity = '1';
+  $('layer-editor').style.pointerEvents = 'auto';
+
+  for (const layer of used) {
     const tr = document.createElement('tr');
     if (layer.id === activeId) tr.classList.add('selected');
 
@@ -396,10 +451,11 @@ function renderLayersPanel() {
       <td>${layer.isTool ? '—' : layer.maxPower + '%'}</td>
       <td><input type="checkbox" class="chk-out" ${layer.output ? 'checked' : ''} ${layer.isTool ? 'disabled' : ''}></td>
       <td><input type="checkbox" class="chk-show" ${layer.show ? 'checked' : ''}></td>
+      <td><button class="layer-del-btn" title="${t('th_del')}">🗑</button></td>
     `;
 
     tr.addEventListener('click', (e) => {
-      if (e.target.tagName === 'INPUT') return;
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
       store.state.editor.activeLayerId = layer.id;
       store.notify('layers');
     });
@@ -412,13 +468,17 @@ function renderLayersPanel() {
       layer.show = e.target.checked;
       cad.render();
     });
+    tr.querySelector('.layer-del-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      handleDeleteLayer(layer.id);
+    });
 
     tbody.appendChild(tr);
   }
 
-  const cur = store.state.layers[activeId] || store.state.layers.C00;
+  const cur = store.state.layers[activeId] || used[0];
   $('le-swatch').style.background = cur.color;
-  $('le-title').textContent = cur.name;
+  $('le-title').textContent = getLayerDisplayName(cur);
 
   const isTool = !!cur.isTool;
   $('le-mode').disabled = isTool;
@@ -500,6 +560,9 @@ function bindLayerEditor() {
   };
   $('btn-layer-up').addEventListener('click', () => moveOrder(-1));
   $('btn-layer-down').addEventListener('click', () => moveOrder(1));
+  $('btn-layer-delete').addEventListener('click', () => {
+    handleDeleteLayer(store.state.editor.activeLayerId);
+  });
 }
 
 // ---------- Material Presets (Mecpow X5 Pro 30W/33W with Search & Category Filter) ----------
@@ -512,27 +575,29 @@ function renderMaterialsList() {
 
   const filtered = MATERIAL_PRESETS.filter(mat => {
     if (activeMatCategory !== 'Toate' && mat.category !== activeMatCategory) return false;
-    if (query && !(`${mat.name} ${mat.note || ''} ${mat.category || ''}`).toLowerCase().includes(query)) return false;
+    const disp = getMaterialDisplay(mat);
+    if (query && !(`${mat.name} ${disp.name} ${mat.note || ''} ${disp.note || ''} ${mat.category || ''}`).toLowerCase().includes(query)) return false;
     return true;
   });
 
   if (!filtered.length) {
-    container.innerHTML = '<div style="color:var(--text-dim);padding:10px;text-align:center;">Niciun material gasit.</div>';
+    container.innerHTML = `<div style="color:var(--text-dim);padding:10px;text-align:center;">${t('mat_empty')}</div>`;
     return;
   }
 
   for (const mat of filtered) {
+    const disp = getMaterialDisplay(mat);
     const card = document.createElement('div');
     const isPU = mat.id.startsWith('pu-');
     const isNat = mat.id.startsWith('nat-');
     card.className = 'mat-card' + (isPU ? ' pu-warn' : isNat ? ' nat-leather' : '');
     card.innerHTML = `
       <div style="min-width:0;">
-        <strong>${mat.name}</strong>
+        <strong>${disp.name}</strong>
         <div class="mat-meta">${mat.mode.toUpperCase()} | ${mat.speed} mm/min | ${mat.maxPower}% | ${mat.passes}x${mat.airAssist ? ' | Air' : ''}</div>
-        ${mat.note ? `<div class="mat-note">${mat.note}</div>` : ''}
+        ${disp.note ? `<div class="mat-note">${disp.note}</div>` : ''}
       </div>
-      <button class="mini-btn">Aplica</button>
+      <button class="mini-btn">${t('mat_apply')}</button>
     `;
     card.addEventListener('click', () => {
       const layer = store.state.layers[store.state.editor.activeLayerId];
@@ -906,7 +971,7 @@ function bindCameraControls() {
   btnStart.addEventListener('click', async () => {
     if (camera.stream) {
       camera.stop();
-      btnStart.textContent = '📷 Porneste';
+      btnStart.textContent = t('cam_start');
       btnStart.className = 'btn primary';
       btnCap.disabled = true;
       btnCal.disabled = true;
@@ -922,7 +987,7 @@ function bindCameraControls() {
         opt.textContent = d.label || `Camera ${idx + 1}`;
         selectEl.appendChild(opt);
       });
-      btnStart.textContent = '⏹ Opreste';
+      btnStart.textContent = t('cam_stop');
       btnStart.className = 'btn danger';
       btnCap.disabled = false;
       btnCal.disabled = false;
@@ -1080,34 +1145,34 @@ function updateLaserStatusUI() {
   pill.classList.remove('connected', 'disconnected', 'alarm');
   if (!laser.connected) {
     pill.classList.add('disconnected');
-    text.textContent = 'Offline';
-    $('btn-connect').textContent = '🔌 Conecteaza Laser USB (GRBL)';
+    text.textContent = t('tb_offline');
+    $('btn-connect').textContent = t('btn_connect');
     $('btn-connect').className = 'btn primary full';
   } else if (laser.state === 'Alarm') {
     pill.classList.add('alarm');
     text.textContent = 'ALARM';
-    $('btn-connect').textContent = '🔌 Deconecteaza USB';
+    $('btn-connect').textContent = t('btn_disconnect');
     $('btn-connect').className = 'btn danger full';
   } else {
     pill.classList.add('connected');
     text.textContent = `${laser.state}`;
-    $('btn-connect').textContent = '🔌 Deconecteaza USB';
+    $('btn-connect').textContent = t('btn_disconnect');
     $('btn-connect').className = 'btn danger full';
   }
 
   $('pos-x').textContent = laser.wpos.x.toFixed(2);
   $('pos-y').textContent = laser.wpos.y.toFixed(2);
   $('pos-z').textContent = laser.wpos.z.toFixed(2);
-  $('machine-state').textContent = laser.connected ? laser.state : 'Offline';
+  $('machine-state').textContent = laser.connected ? laser.state : t('tb_offline');
 
   $('btn-start-job').disabled = !laser.connected || laser.streaming;
   $('btn-pause-job').disabled = !laser.connected || !laser.streaming;
-  $('btn-pause-job').textContent = laser.paused ? '▶ Relua' : '⏸ Pauza';
+  $('btn-pause-job').textContent = laser.paused ? t('btn_resume') : t('btn_pause');
   $('btn-stop-job').disabled = !laser.connected;
 
   $('job-progress-fill').style.width = `${laser.progress}%`;
   $('job-progress-pct').textContent = `${laser.progress}%`;
-  $('job-progress-lines').textContent = `${laser.sentLines} / ${laser.totalLines} linii`;
+  $('job-progress-lines').textContent = `${laser.sentLines} / ${laser.totalLines} ${t('lines_word')}`;
 }
 
 // ---------- File Imports (SVG / DXF / Raster / Project) ----------
@@ -1371,8 +1436,15 @@ function bindAllActions() {
   });
 
   // Top Bar Actions
+  $('btn-lang-toggle').addEventListener('click', () => {
+    const next = getLang() === 'ro' ? 'en' : 'ro';
+    setLang(next);
+    applyLanguage();
+    showToast(t('lang_switched'));
+  });
+
   $('btn-new').addEventListener('click', () => {
-    if (store.state.objects.length && !confirm('Stergi proiectul curent si incepi unul nou?')) return;
+    if (store.state.objects.length && !confirm(t('confirm_new_proj'))) return;
     store.pushHistory();
     store.state.objects = [];
     store.state.editor.selectedIds = [];
@@ -1781,7 +1853,7 @@ function bindAllActions() {
     const pwr = Math.min(5, Math.max(0.1, Number($('fire-power').value) || 1.0));
     await grbl.fireLaser(next, pwr, store.state.machine.sMax);
     store.state.laser.firing = next;
-    $('btn-fire-laser').textContent = next ? '⛔ Opreste Laser' : '🔥 Fire Test';
+    $('btn-fire-laser').textContent = next ? t('btn_fire_stop') : t('btn_fire');
     $('btn-fire-laser').className = next ? 'btn danger full' : 'btn warning full';
     cad.render();
   });
@@ -1996,6 +2068,7 @@ renderLayersPanel();
 updatePropertiesBar();
 updateLaserStatusUI();
 applyUiLayout();
+applyLanguage();
 cad.fitBed();
 
 appendConsole('sys', 'LaserBurn Studio pregatit (Profil Mecpow X5 Pro 30W/33W, 600×600mm). Apasa Tab pentru a ascunde/afisa panoul dreapta.');

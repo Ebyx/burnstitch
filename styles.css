@@ -459,5 +459,14 @@ html, body { height: 100%; overflow: hidden; background: var(--bg-0); color: var
 .ext-gcode-meta { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); }
 .ext-gcode-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .success-mini { background: #15803d !important; border-color: var(--green) !important; color: #fff !important; font-weight: 600; }
+.danger-mini { color: #fca5a5 !important; }
+.danger-mini:hover { background: rgba(239, 68, 68, 0.25) !important; border-color: var(--red) !important; color: #fff !important; }
+.layer-del-btn {
+  background: transparent; border: 1px solid transparent; color: var(--text-dim);
+  border-radius: 3px; cursor: pointer; font-size: 11px; padding: 1px 4px; line-height: 1;
+}
+.layer-del-btn:hover { background: rgba(239, 68, 68, 0.25); border-color: var(--red); color: #fca5a5; }
+.lang-btn { font-family: var(--font-mono); font-weight: 700; color: var(--accent) !important; }
+
 
 

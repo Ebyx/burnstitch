@@ -16,63 +16,57 @@
       </div>
 
       <div class="top-group">
-        <button id="btn-new" class="tb-btn icon-only" title="Proiect Nou">📄</button>
-        <button id="btn-open" class="tb-btn icon-only" title="Deschide Proiect (.lburn, .lbrn2, .lbrn)">📂</button>
-        <button id="btn-save" class="tb-btn icon-only" title="Salveaza Proiect (.lburn)">💾</button>
+        <button id="btn-new" class="tb-btn icon-only" data-i18n-title="tb_new" title="Proiect Nou">📄</button>
+        <button id="btn-open" class="tb-btn icon-only" data-i18n-title="tb_open" title="Deschide Proiect (.lburn, .lbrn2, .lbrn)">📂</button>
+        <button id="btn-save" class="tb-btn icon-only" data-i18n-title="tb_save" title="Salveaza Proiect (.lburn)">💾</button>
         <span class="sep"></span>
-        <button id="btn-import" class="tb-btn accent" title="Importa SVG, DXF, LightBurn (.lbrn2/.lbrn), G-code, Foto">📥 Import</button>
-        <button id="btn-export-gcode" class="tb-btn" title="Exporta fisier G-code (.nc)">⚡ G-code</button>
-        <button id="btn-preview" class="tb-btn primary" title="Previzualizare traseu & simulator laser">▶ Simulare</button>
+        <button id="btn-import" class="tb-btn accent" data-i18n="tb_import" data-i18n-title="tb_import_title" title="Importa SVG, DXF, LightBurn (.lbrn2/.lbrn), G-code, Foto">📥 Import</button>
+        <button id="btn-export-gcode" class="tb-btn" data-i18n="tb_gcode" data-i18n-title="tb_gcode_title" title="Exporta fisier G-code (.nc)">⚡ G-code</button>
+        <button id="btn-preview" class="tb-btn primary" data-i18n="tb_sim" data-i18n-title="tb_sim_title" title="Previzualizare traseu & simulator laser">▶ Simulare</button>
       </div>
 
       <div class="top-group">
         <button id="btn-undo" class="tb-btn icon-only" title="Undo (Ctrl+Z)">↶</button>
         <button id="btn-redo" class="tb-btn icon-only" title="Redo (Ctrl+Y)">↷</button>
         <span class="sep"></span>
-        <button id="btn-dup" class="tb-btn icon-only" title="Duplica (Ctrl+D)">⧉</button>
-        <button id="btn-flip-h" class="tb-btn icon-only" title="Oglindire Orizontala">⇄</button>
-        <button id="btn-flip-v" class="tb-btn icon-only" title="Oglindire Verticala">⇅</button>
-        <button id="btn-center-bed" class="tb-btn icon-only" title="Centreaza pe masa">⌖</button>
-        <button id="btn-offset" class="tb-btn icon-only" title="Genereaza contur Offset (mm)">◎</button>
-        <button id="btn-array" class="tb-btn icon-only" title="Multiplicare in grila (Array)">⊞</button>
-        <button id="btn-printcut" class="tb-btn icon-only" title="Print & Cut / Segmentare tipare mari">✂</button>
-        <button id="btn-delete" class="tb-btn danger icon-only" title="Sterge selectia (Del)">🗑</button>
+        <button id="btn-dup" class="tb-btn icon-only" title="Duplicate (Ctrl+D)">⧉</button>
+        <button id="btn-flip-h" class="tb-btn icon-only" title="Flip Horizontal">⇄</button>
+        <button id="btn-flip-v" class="tb-btn icon-only" title="Flip Vertical">⇅</button>
+        <button id="btn-center-bed" class="tb-btn icon-only" title="Center on Bed">⌖</button>
+        <button id="btn-offset" class="tb-btn icon-only" title="Offset Outline (mm)">◎</button>
+        <button id="btn-array" class="tb-btn icon-only" title="Grid Array">⊞</button>
+        <button id="btn-printcut" class="tb-btn icon-only" title="Print & Cut / Tiling">✂</button>
+        <button id="btn-delete" class="tb-btn danger icon-only" title="Delete (Del)">🗑</button>
       </div>
 
       <div class="top-group right">
-        <button id="btn-fit-bed" class="tb-btn icon-only" title="Incadrare masa (F)">⛶</button>
-        <button id="btn-fit-sel" class="tb-btn icon-only" title="Zoom pe selectie">🔍</button>
-        <button id="btn-machine-settings" class="tb-btn" title="Setari masina & GRBL">⚙ Masina</button>
+        <button id="btn-fit-bed" class="tb-btn icon-only" title="Fit Bed (F)">⛶</button>
+        <button id="btn-fit-sel" class="tb-btn icon-only" title="Zoom to Selection">🔍</button>
+        <button id="btn-machine-settings" class="tb-btn" data-i18n="tb_machine" data-i18n-title="tb_machine_title" title="Setari masina & GRBL">⚙ Masina</button>
+        <button id="btn-lang-toggle" class="tb-btn lang-btn" title="Switch language (Romana / English)">🌐 RO</button>
         <span class="sep"></span>
         <!-- Panel Visibility Toggles -->
-        <div class="panel-toggles" title="Ascunde / Afiseaza panouri">
-          <button id="btn-toggle-left" class="tb-btn icon-only active" title="Ascunde/Afiseaza bara unelte stanga ([)">◧</button>
-          <button id="btn-toggle-propbar" class="tb-btn icon-only active" title="Ascunde/Afiseaza bara dimensiuni">⬒</button>
-          <button id="btn-toggle-right" class="tb-btn icon-only active" title="Ascunde/Afiseaza panoul dreapta (Tab)">◨</button>
-          <button id="btn-zen-mode" class="tb-btn icon-only" title="Mod Focus — ascunde toate panourile (F2)">⤢</button>
+        <div class="panel-toggles">
+          <button id="btn-toggle-left" class="tb-btn icon-only active" title="Toggle Left Toolbar ([)">◧</button>
+          <button id="btn-toggle-propbar" class="tb-btn icon-only active" title="Toggle Transform Bar">⬒</button>
+          <button id="btn-toggle-right" class="tb-btn icon-only active" title="Toggle Right Dock (Tab)">◨</button>
+          <button id="btn-zen-mode" class="tb-btn icon-only" title="Focus Mode (F2)">⤢</button>
         </div>
-        <div id="status-pill" class="status-pill disconnected" title="Stare conexiune laser GRBL">
+        <div id="status-pill" class="status-pill disconnected" title="GRBL Connection Status">
           <span class="dot"></span>
-          <span id="status-text">Offline</span>
+          <span id="status-text" data-i18n="tb_offline">Offline</span>
         </div>
       </div>
     </header>
 
     <!-- NUMERIC TRANSFORM & PROPERTIES BAR (Collapsible) -->
     <div class="propbar" id="propbar">
-      <div class="prop-group" id="prop-node-group" style="display:none;">
-        <span class="sep"></span>
-        <button id="btn-node-smooth" class="mini-btn active" title="Netezeste curba (Chaikin — tasta S)">〰 Netezeste (S)</button>
-        <button id="btn-node-close" class="mini-btn" title="Inchide sau deschide conturul (tasta C)">⬡ Inchide/Deschide</button>
-        <button id="btn-node-del" class="mini-btn" title="Sterge nodul selectat (click dreapta / Del)">✕ Sterge Nod</button>
-      </div>
-
       <div class="prop-group">
         <label>X <input type="number" id="prop-x" step="0.5" /><span>mm</span></label>
         <label>Y <input type="number" id="prop-y" step="0.5" /><span>mm</span></label>
         <span class="sep"></span>
         <label>W <input type="number" id="prop-w" step="0.5" min="0.1" /><span>mm</span></label>
-        <button id="btn-aspect-lock" class="mini-btn active" title="Blocheaza proportiile">🔒</button>
+        <button id="btn-aspect-lock" class="mini-btn active" title="Lock Aspect Ratio">🔒</button>
         <label>H <input type="number" id="prop-h" step="0.5" min="0.1" /><span>mm</span></label>
         <span class="sep"></span>
         <label>Rot <input type="number" id="prop-rot" step="1" /><span>°</span></label>
@@ -81,35 +75,35 @@
       <div class="prop-group" id="prop-text-group" style="display:none;">
         <span class="sep"></span>
         <label>Text <input type="text" id="prop-text-val" class="wide-input" /></label>
-        <label>Font <input type="number" id="prop-text-size" step="1" min="3" max="200" /><span>mm</span></label>
+        <label><span data-i18n="prop_font">Font</span> <input type="number" id="prop-text-size" step="1" min="3" max="200" /><span>mm</span></label>
       </div>
 
       <div class="prop-group" id="prop-shape-group" style="display:none;">
         <span class="sep"></span>
-        <label id="lbl-rect-r" style="display:none;">Raza <input type="number" id="prop-rect-r" step="0.5" min="0" /><span>mm</span></label>
-        <label id="lbl-poly-sides" style="display:none;">Laturi <input type="number" id="prop-poly-sides" step="1" min="3" max="32" /></label>
+        <label id="lbl-rect-r" style="display:none;"><span data-i18n="prop_radius">Raza</span> <input type="number" id="prop-rect-r" step="0.5" min="0" /><span>mm</span></label>
+        <label id="lbl-poly-sides" style="display:none;"><span data-i18n="prop_sides">Laturi</span> <input type="number" id="prop-poly-sides" step="1" min="3" max="32" /></label>
       </div>
 
       <div class="prop-group" id="prop-node-group" style="display:none;">
         <span class="sep"></span>
-        <button id="btn-node-smooth" class="mini-btn active" title="Netezeste curba (Chaikin — tasta S)">〰 Netezeste (S)</button>
-        <button id="btn-node-close" class="mini-btn" title="Inchide sau deschide conturul (tasta C)">⬡ Inchide/Deschide</button>
-        <button id="btn-node-del" class="mini-btn" title="Sterge nodul selectat (click dreapta / Del)">✕ Sterge Nod</button>
+        <button id="btn-node-smooth" class="mini-btn active" data-i18n="prop_smooth">〰 Netezeste (S)</button>
+        <button id="btn-node-close" class="mini-btn" data-i18n="prop_close">⬡ Inchide/Deschide</button>
+        <button id="btn-node-del" class="mini-btn" data-i18n="prop_del_node">✕ Sterge Nod</button>
       </div>
 
       <div class="prop-group">
         <span class="sep"></span>
-        <button class="mini-btn" data-align="left" title="Aliniaza stanga">◧</button>
-        <button class="mini-btn" data-align="hcenter" title="Aliniaza centru orizontal">◫</button>
-        <button class="mini-btn" data-align="right" title="Aliniaza dreapta">◨</button>
-        <button class="mini-btn" data-align="top" title="Aliniaza sus">⬒</button>
-        <button class="mini-btn" data-align="vcenter" title="Aliniaza centru vertical">⊟</button>
-        <button class="mini-btn" data-align="bottom" title="Aliniaza jos">⬓</button>
+        <button class="mini-btn" data-align="left" title="Align Left">◧</button>
+        <button class="mini-btn" data-align="hcenter" title="Align Center H">◫</button>
+        <button class="mini-btn" data-align="right" title="Align Right">◨</button>
+        <button class="mini-btn" data-align="top" title="Align Top">⬒</button>
+        <button class="mini-btn" data-align="vcenter" title="Align Center V">⊟</button>
+        <button class="mini-btn" data-align="bottom" title="Align Bottom">⬓</button>
       </div>
 
       <div class="prop-group right">
         <label class="chk-label"><input type="checkbox" id="chk-snap" checked /> Snap</label>
-        <input type="number" id="inp-grid-step" value="5" min="0.5" max="50" step="0.5" class="tiny-input" title="Pas grila (mm)" />
+        <input type="number" id="inp-grid-step" value="5" min="0.5" max="50" step="0.5" class="tiny-input" title="Grid Step (mm)" />
         <span class="unit">mm</span>
       </div>
     </div>
@@ -118,17 +112,17 @@
     <div class="workspace">
       <!-- LEFT DRAWING TOOLBAR (Collapsible) -->
       <aside class="tool-rail" id="tool-rail">
-        <button class="tool-btn active" data-tool="select" title="Selectare / Mutare (V)">↖<span>Select</span></button>
-        <button class="tool-btn" data-tool="node" title="Editare Noduri / Curbe (N)">✎<span>Noduri</span></button>
-        <button class="tool-btn" data-tool="line" title="Linie / Polilinie (L)">╱<span>Linie</span></button>
-        <button class="tool-btn" data-tool="rect" title="Dreptunghi (R)">▭<span>Drept.</span></button>
-        <button class="tool-btn" data-tool="ellipse" title="Cerc / Elipsa (E)">◯<span>Cerc</span></button>
-        <button class="tool-btn" data-tool="polygon" title="Poligon (P)">⬡<span>Poligon</span></button>
-        <button class="tool-btn" data-tool="text" title="Text Vectorial (T)">A<span>Text</span></button>
+        <button class="tool-btn active" data-tool="select" title="Select (V)">↖<span data-i18n="tool_select">Select</span></button>
+        <button class="tool-btn" data-tool="node" title="Node Editor (N)">✎<span data-i18n="tool_node">Noduri</span></button>
+        <button class="tool-btn" data-tool="line" title="Line / Polyline (L)">╱<span data-i18n="tool_line">Linie</span></button>
+        <button class="tool-btn" data-tool="rect" title="Rectangle (R)">▭<span data-i18n="tool_rect">Drept.</span></button>
+        <button class="tool-btn" data-tool="ellipse" title="Ellipse / Circle (E)">◯<span data-i18n="tool_ellipse">Cerc</span></button>
+        <button class="tool-btn" data-tool="polygon" title="Polygon (P)">⬡<span data-i18n="tool_polygon">Poligon</span></button>
+        <button class="tool-btn" data-tool="text" title="Vector Text (T)">A<span data-i18n="tool_text">Text</span></button>
         <div class="rail-sep"></div>
-        <button class="tool-btn" data-tool="measure" title="Rigla masurare (M)">📏<span>Masoara</span></button>
-        <button class="tool-btn" data-tool="jog" title="Click pe masa pentru a muta laserul">🎯<span>Cap</span></button>
-        <button class="tool-btn" data-tool="pan" title="Deplasare vedere (H / Space)">✋<span>Pan</span></button>
+        <button class="tool-btn" data-tool="measure" title="Measure Ruler (M)">📏<span data-i18n="tool_measure">Masoara</span></button>
+        <button class="tool-btn" data-tool="jog" title="Click-to-Move Laser Head">🎯<span data-i18n="tool_jog">Cap</span></button>
+        <button class="tool-btn" data-tool="pan" title="Pan View (H / Space)">✋<span data-i18n="tool_pan">Pan</span></button>
       </aside>
 
       <!-- CENTER CANVAS + BOTTOM PALETTE & COORDS -->
@@ -136,15 +130,15 @@
         <div class="canvas-wrap" id="canvas-wrap">
           <canvas id="cad-canvas"></canvas>
           <div id="drop-overlay" class="drop-overlay hidden">
-            <div class="drop-box">Trage aici fisiere LightBurn (.lbrn2 / .lbrn), SVG, DXF, G-code, PNG/JPG sau .lburn</div>
+            <div class="drop-box" data-i18n="drop_text">Trage aici fisiere LightBurn (.lbrn2 / .lbrn), SVG, DXF, G-code, PNG/JPG sau .lburn</div>
           </div>
-          <div class="canvas-hint" id="canvas-hint">Roata: Zoom | Click dreapta / Space: Pan | Tab: Ascunde panoul dreapta</div>
+          <div class="canvas-hint" id="canvas-hint"></div>
 
           <!-- Quick Edge Handle to collapse/expand Right Dock -->
-          <button id="btn-edge-dock" class="edge-toggle-btn" title="Ascunde / Afiseaza panoul dreapta (Tab)">›</button>
+          <button id="btn-edge-dock" class="edge-toggle-btn" title="Toggle Right Panel (Tab)">›</button>
 
           <!-- Floating Restore Button in Zen Mode -->
-          <button id="btn-exit-zen" class="zen-restore-btn hidden" title="Restaureaza panourile (F2)">◨ Arata Panouri</button>
+          <button id="btn-exit-zen" class="zen-restore-btn hidden" data-i18n="tb_zen_restore" title="Restore Panels (F2)">◨ Arata Panouri</button>
         </div>
 
         <!-- LIGHTBURN-STYLE COLOR LAYER PALETTE + CURSOR COORDS -->
@@ -155,30 +149,29 @@
       </main>
 
       <!-- DRAGGABLE SPLITTER -->
-      <div class="dock-resizer" id="dock-resizer" title="Trage pentru a redimensiona panoul"></div>
+      <div class="dock-resizer" id="dock-resizer" title="Drag to resize panel"></div>
 
-      <!-- RIGHT DOCKABLE PANELS (Supports Compact Single-Tab Mode for Laptops & Split Mode for Large Monitors) -->
+      <!-- RIGHT DOCKABLE PANELS -->
       <aside class="right-dock" id="right-dock">
-        <!-- Unified Compact Header / Mode Switcher -->
         <div class="dock-toolbar">
           <div class="compact-tabs" id="compact-tabs">
-            <button class="ctab-btn active" data-ctab="cuts">Straturi</button>
-            <button class="ctab-btn" data-ctab="materials">Mat.</button>
-            <button class="ctab-btn" data-ctab="laser">Laser</button>
-            <button class="ctab-btn" data-ctab="move">Move</button>
-            <button class="ctab-btn" data-ctab="camera">Cam</button>
-            <button class="ctab-btn" data-ctab="console">Log</button>
+            <button class="ctab-btn active" data-ctab="cuts" data-i18n="tab_cuts">Straturi</button>
+            <button class="ctab-btn" data-ctab="materials" data-i18n="tab_mat">Mat.</button>
+            <button class="ctab-btn" data-ctab="laser" data-i18n="tab_laser">Laser</button>
+            <button class="ctab-btn" data-ctab="move" data-i18n="tab_move">Move</button>
+            <button class="ctab-btn" data-ctab="camera" data-i18n="tab_cam">Cam</button>
+            <button class="ctab-btn" data-ctab="console" data-i18n="tab_log">Log</button>
           </div>
-          <button id="btn-dock-mode" class="mini-btn dock-mode-btn" title="Comuta intre Mod Compact (Laptop) si Mod Impartit (Split)">⊞</button>
-          <button id="btn-hide-dock" class="mini-btn" title="Ascunde panoul dreapta (Tab)">✕</button>
+          <button id="btn-dock-mode" class="mini-btn dock-mode-btn" title="Toggle Compact / Split Mode">⊞</button>
+          <button id="btn-hide-dock" class="mini-btn" title="Hide Panel (Tab)">✕</button>
         </div>
 
         <!-- TOP PANEL: CUTS / LAYERS & MATERIALS -->
         <section class="panel" id="panel-layers">
           <div class="panel-tabs split-only">
-            <button class="tab-btn active" data-rtab="cuts">Straturi (Cuts)</button>
-            <button class="tab-btn" data-rtab="materials">Materiale (X5 Pro 30W)</button>
-            <button class="panel-collapse-btn" data-collapse="panel-layers" title="Restrange/Extinde panou">▾</button>
+            <button class="tab-btn active" data-rtab="cuts" data-i18n="tab_cuts_full">Straturi (Cuts)</button>
+            <button class="tab-btn" data-rtab="materials" data-i18n="tab_mat_full">Materiale (X5 Pro 30W)</button>
+            <button class="panel-collapse-btn" data-collapse="panel-layers" title="Collapse/Expand">▾</button>
           </div>
 
           <div class="tab-pane active" id="rtab-cuts">
@@ -186,12 +179,13 @@
               <table class="layers-table">
                 <thead>
                   <tr>
-                    <th>Strat</th>
-                    <th>Mod</th>
-                    <th>Vit.</th>
-                    <th>Put.</th>
-                    <th title="Include la taiere/gravare">Out</th>
-                    <th title="Vizibil">👁</th>
+                    <th data-i18n="th_layer">Strat</th>
+                    <th data-i18n="th_mode">Mod</th>
+                    <th data-i18n="th_speed">Vit.</th>
+                    <th data-i18n="th_power">Put.</th>
+                    <th data-i18n="th_out">Out</th>
+                    <th>👁</th>
+                    <th data-i18n-title="th_del" title="Sterge stratul si desenele de pe el">🗑</th>
                   </tr>
                 </thead>
                 <tbody id="layers-tbody"></tbody>
@@ -204,33 +198,34 @@
                 <span class="le-swatch" id="le-swatch"></span>
                 <strong id="le-title">C00 Negru</strong>
                 <div class="le-order-btns">
-                  <button id="btn-layer-up" class="mini-btn" title="Muta stratul mai sus in ordinea taierii">▲</button>
-                  <button id="btn-layer-down" class="mini-btn" title="Muta stratul mai jos in ordinea taierii">▼</button>
+                  <button id="btn-layer-up" class="mini-btn" title="Move Layer Up">▲</button>
+                  <button id="btn-layer-down" class="mini-btn" title="Move Layer Down">▼</button>
+                  <button id="btn-layer-delete" class="mini-btn danger-mini" data-i18n-title="th_del" title="Sterge stratul si desenele de pe el">🗑</button>
                 </div>
               </div>
 
               <div class="le-grid">
-                <label>Mod operare
+                <label><span data-i18n="le_mode">Mod operare</span>
                   <select id="le-mode">
-                    <option value="line">Line (Taiere / Contur)</option>
-                    <option value="fill">Fill (Gravare umplere)</option>
-                    <option value="fill+line">Fill + Line</option>
-                    <option value="image">Image (Raster Foto)</option>
+                    <option value="line" data-i18n="le_mode_line">Line (Taiere / Contur)</option>
+                    <option value="fill" data-i18n="le_mode_fill">Fill (Gravare umplere)</option>
+                    <option value="fill+line" data-i18n="le_mode_fill_line">Fill + Line</option>
+                    <option value="image" data-i18n="le_mode_image">Image (Raster Foto)</option>
                   </select>
                 </label>
-                <label>Viteza (mm/min)
+                <label><span data-i18n="le_speed">Viteza (mm/min)</span>
                   <input type="number" id="le-speed" min="10" max="28000" step="50" />
                 </label>
-                <label>Putere Max (%)
+                <label><span data-i18n="le_max_power">Putere Max (%)</span>
                   <input type="number" id="le-power" min="0" max="100" step="1" />
                 </label>
-                <label>Putere Min (%)
+                <label><span data-i18n="le_min_power">Putere Min (%)</span>
                   <input type="number" id="le-min-power" min="0" max="100" step="1" />
                 </label>
-                <label>Treceri (Passes)
+                <label><span data-i18n="le_passes">Treceri (Passes)</span>
                   <input type="number" id="le-passes" min="1" max="50" step="1" />
                 </label>
-                <label>Kerf Offset (mm)
+                <label><span data-i18n="le_kerf">Kerf Offset (mm)</span>
                   <input type="number" id="le-kerf" min="-5" max="5" step="0.02" />
                 </label>
               </div>
@@ -238,51 +233,51 @@
               <!-- Fill-specific settings -->
               <div class="le-sub" id="le-fill-opts">
                 <div class="le-grid">
-                  <label>Interval linii (mm)
+                  <label><span data-i18n="le_interval">Interval linii (mm)</span>
                     <input type="number" id="le-interval" min="0.03" max="5" step="0.01" />
                   </label>
-                  <label>Unghi scanare (°)
+                  <label><span data-i18n="le_angle">Unghi scanare (°)</span>
                     <input type="number" id="le-angle" min="0" max="180" step="15" />
                   </label>
-                  <label>Overscan (mm)
+                  <label><span data-i18n="le_overscan">Overscan (mm)</span>
                     <input type="number" id="le-overscan" min="0" max="20" step="0.5" />
                   </label>
-                  <label class="chk-row"><input type="checkbox" id="le-bidir" /> Bidirectional</label>
-                  <label class="chk-row"><input type="checkbox" id="le-crosshatch" /> Cross-hatch (90°)</label>
+                  <label class="chk-row"><input type="checkbox" id="le-bidir" /> <span data-i18n="le_bidir">Bidirectional</span></label>
+                  <label class="chk-row"><input type="checkbox" id="le-crosshatch" /> <span data-i18n="le_crosshatch">Cross-hatch (90°)</span></label>
                 </div>
               </div>
 
               <!-- Image-specific settings -->
               <div class="le-sub" id="le-image-opts">
                 <div class="le-grid">
-                  <label>Algoritm Dither
+                  <label><span data-i18n="le_dither">Algoritm Dither</span>
                     <select id="le-dither">
-                      <option value="floyd">Floyd-Steinberg</option>
-                      <option value="atkinson">Atkinson (Lemn/Piele clar)</option>
-                      <option value="jarvis">Jarvis (Detaliat)</option>
-                      <option value="threshold">Threshold (Alb/Negru)</option>
-                      <option value="grayscale">Grayscale (M4 PWM)</option>
+                      <option value="floyd" data-i18n="le_dither_floyd">Floyd-Steinberg</option>
+                      <option value="atkinson" data-i18n="le_dither_atkinson">Atkinson (Lemn/Piele clar)</option>
+                      <option value="jarvis" data-i18n="le_dither_jarvis">Jarvis (Detaliat)</option>
+                      <option value="threshold" data-i18n="le_dither_threshold">Threshold (Alb/Negru)</option>
+                      <option value="grayscale" data-i18n="le_dither_grayscale">Grayscale (M4 PWM)</option>
                     </select>
                   </label>
-                  <label>Rezolutie (DPI)
+                  <label><span data-i18n="le_dpi">Rezolutie (DPI)</span>
                     <input type="number" id="le-dpi" min="50" max="600" step="10" />
                   </label>
-                  <label>Luminozitate
+                  <label><span data-i18n="le_brightness">Luminozitate</span>
                     <input type="range" id="le-brightness" min="-80" max="80" step="2" />
                   </label>
-                  <label>Contrast
+                  <label><span data-i18n="le_contrast">Contrast</span>
                     <input type="range" id="le-contrast" min="-80" max="80" step="2" />
                   </label>
-                  <label>Gamma
+                  <label><span data-i18n="le_gamma">Gamma</span>
                     <input type="number" id="le-gamma" min="0.2" max="3.0" step="0.1" />
                   </label>
-                  <label class="chk-row"><input type="checkbox" id="le-invert" /> Inverseaza (Negativ)</label>
+                  <label class="chk-row"><input type="checkbox" id="le-invert" /> <span data-i18n="le_invert">Inverseaza (Negativ)</span></label>
                 </div>
               </div>
 
               <div class="le-footer">
-                <label class="chk-row"><input type="checkbox" id="le-air" /> Air Assist (M8/M9)</label>
-                <label class="chk-row">Z/pas <input type="number" id="le-zstep" step="0.2" class="tiny-input" /> mm</label>
+                <label class="chk-row"><input type="checkbox" id="le-air" /> <span data-i18n="le_air">Air Assist (M8/M9)</span></label>
+                <label class="chk-row"><span data-i18n="le_zstep">Z/pas</span> <input type="number" id="le-zstep" step="0.2" class="tiny-input" /> mm</label>
               </div>
             </div>
           </div>
@@ -290,73 +285,73 @@
           <!-- Material Library Tab (Mecpow X5 Pro 30W/33W) -->
           <div class="tab-pane" id="rtab-materials">
             <div class="mat-header-banner">
-              <strong>⚡ Profil: Mecpow X5 Pro (30W / 33W)</strong>
-              <small>Click pe un material pentru a aplica parametrii pe stratul selectat.</small>
+              <strong data-i18n="mat_banner_title">⚡ Profil: Mecpow X5 Pro (30W / 33W)</strong>
+              <small data-i18n="mat_banner_sub">Click pe un material pentru a aplica parametrii pe stratul selectat.</small>
             </div>
-            <div class="mat-safety-note">
+            <div class="mat-safety-note" data-i18n-html="mat_safety">
               ⚠ <strong>Piele sintetica:</strong> folositi DOAR poliuretan (PU) — <u>NICIODATA PVC/Vinil</u> (degaja gaze toxice si corodeaza laserul).
             </div>
             <div class="mat-filter-row">
-              <input type="text" id="mat-search" placeholder="Cauta material (ex: piele, placaj)..." />
+              <input type="text" id="mat-search" data-i18n-placeholder="mat_search" placeholder="Cauta material (ex: piele, placaj)..." />
               <div class="mat-cats" id="mat-cats">
-                <button class="cat-pill active" data-cat="Toate">Toate</button>
-                <button class="cat-pill" data-cat="Piele">Piele</button>
-                <button class="cat-pill" data-cat="Lemn">Lemn</button>
-                <button class="cat-pill" data-cat="Textile">Textile</button>
-                <button class="cat-pill" data-cat="Altele">Altele</button>
+                <button class="cat-pill active" data-cat="Toate" data-i18n="cat_all">Toate</button>
+                <button class="cat-pill" data-cat="Piele" data-i18n="cat_leather">Piele</button>
+                <button class="cat-pill" data-cat="Lemn" data-i18n="cat_wood">Lemn</button>
+                <button class="cat-pill" data-cat="Textile" data-i18n="cat_textile">Textile</button>
+                <button class="cat-pill" data-cat="Altele" data-i18n="cat_other">Altele</button>
               </div>
             </div>
             <div class="materials-list" id="materials-list"></div>
           </div>
         </section>
 
-        <!-- BOTTOM PANEL: LASER CONTROL, MOVE/JOG, CONSOLE -->
+        <!-- BOTTOM PANEL: LASER CONTROL, MOVE/JOG, CAMERA, CONSOLE -->
         <section class="panel" id="panel-laser">
           <div class="panel-tabs split-only">
-            <button class="tab-btn active" data-ltab="laser">Laser</button>
-            <button class="tab-btn" data-ltab="move">Move</button>
-            <button class="tab-btn" data-ltab="camera">Camera</button>
-            <button class="tab-btn" data-ltab="console">Consola</button>
-            <button class="panel-collapse-btn" data-collapse="panel-laser" title="Restrange/Extinde panou">▾</button>
+            <button class="tab-btn active" data-ltab="laser" data-i18n="tab_laser">Laser</button>
+            <button class="tab-btn" data-ltab="move" data-i18n="tab_move">Move</button>
+            <button class="tab-btn" data-ltab="camera" data-i18n="tab_cam_full">Camera</button>
+            <button class="tab-btn" data-ltab="console" data-i18n="tab_console">Consola</button>
+            <button class="panel-collapse-btn" data-collapse="panel-laser" title="Collapse/Expand">▾</button>
           </div>
 
           <!-- Laser Tab -->
           <div class="tab-pane active" id="ltab-laser">
             <div class="usb-row">
-              <button id="btn-connect" class="btn primary full">🔌 Conecteaza Laser USB (GRBL)</button>
+              <button id="btn-connect" class="btn primary full" data-i18n="btn_connect">🔌 Conecteaza Laser USB (GRBL)</button>
             </div>
 
             <div class="pos-readout">
               <div><span>X:</span> <strong id="pos-x">0.00</strong></div>
               <div><span>Y:</span> <strong id="pos-y">0.00</strong></div>
               <div><span>Z:</span> <strong id="pos-z">0.00</strong></div>
-              <div><span>Stare:</span> <strong id="machine-state">Offline</strong></div>
+              <div><span data-i18n="lbl_state">Stare:</span> <strong id="machine-state">Offline</strong></div>
             </div>
 
             <div class="laser-actions">
-              <button id="btn-start-job" class="btn success">▶ Start</button>
-              <button id="btn-pause-job" class="btn warning" disabled>⏸ Pauza</button>
-              <button id="btn-stop-job" class="btn danger" disabled>⏹ STOP</button>
+              <button id="btn-start-job" class="btn success" data-i18n="btn_start">▶ Start</button>
+              <button id="btn-pause-job" class="btn warning" data-i18n="btn_pause" disabled>⏸ Pauza</button>
+              <button id="btn-stop-job" class="btn danger" data-i18n="btn_stop" disabled>⏹ STOP</button>
             </div>
 
             <div class="laser-actions secondary">
-              <button id="btn-frame-box" class="btn" title="Incadrare dreptunghiulara cu laser la putere mica">⛶ Frame (Patrat)</button>
-              <button id="btn-frame-hull" class="btn" title="Incadrare contur elastic (Convex Hull)">⬠ Frame (Contur)</button>
+              <button id="btn-frame-box" class="btn" data-i18n="btn_frame_box">⛶ Frame (Patrat)</button>
+              <button id="btn-frame-hull" class="btn" data-i18n="btn_frame_hull">⬠ Frame (Contur)</button>
             </div>
 
             <div class="ext-gcode-bar">
-              <button id="btn-run-gcode-file" class="btn full" title="Incarca un fisier .nc / .gcode extern pentru simulare sau trimitere directa la laser">📄 Incarca / Ruleaza G-code (.nc / .gcode)</button>
+              <button id="btn-run-gcode-file" class="btn full" data-i18n="btn_run_gcode">📄 Incarca / Ruleaza G-code (.nc / .gcode)</button>
               <div id="ext-gcode-box" class="ext-gcode-box hidden">
                 <div class="ext-gcode-head">
                   <strong id="ext-gcode-name">fisier.nc</strong>
-                  <button id="btn-ext-gcode-close" class="mini-btn" title="Inchide fisierul G-code extern">✕</button>
+                  <button id="btn-ext-gcode-close" class="mini-btn">✕</button>
                 </div>
                 <div id="ext-gcode-meta" class="ext-gcode-meta"></div>
                 <div class="ext-gcode-actions">
-                  <button id="btn-ext-preview" class="mini-btn active">▶ Simuleaza</button>
-                  <button id="btn-ext-frame" class="mini-btn">⛶ Frame</button>
-                  <button id="btn-ext-send" class="mini-btn success-mini">⚡ Trimite USB</button>
-                  <button id="btn-ext-to-canvas" class="mini-btn" title="Importa ca vectori editabili pe masa">✎ Pe masa</button>
+                  <button id="btn-ext-preview" class="mini-btn active" data-i18n="btn_ext_sim">▶ Simuleaza</button>
+                  <button id="btn-ext-frame" class="mini-btn" data-i18n="btn_ext_frame">⛶ Frame</button>
+                  <button id="btn-ext-send" class="mini-btn success-mini" data-i18n="btn_ext_send">⚡ Trimite USB</button>
+                  <button id="btn-ext-to-canvas" class="mini-btn" data-i18n="btn_ext_canvas">✎ Pe masa</button>
                 </div>
               </div>
             </div>
@@ -371,19 +366,19 @@
 
             <div class="origin-box">
               <div class="origin-left">
-                <label>Porneste de la:
+                <label><span data-i18n="lbl_start_from">Porneste de la:</span>
                   <select id="sel-start-from">
-                    <option value="absolute">Coordonate Absolute</option>
-                    <option value="current">Pozitia Curenta</option>
-                    <option value="user">Origine Utilizator</option>
+                    <option value="absolute" data-i18n="opt_abs">Coordonate Absolute</option>
+                    <option value="current" data-i18n="opt_cur">Pozitia Curenta</option>
+                    <option value="user" data-i18n="opt_usr">Origine Utilizator</option>
                   </select>
                 </label>
                 <div class="chk-stack">
-                  <label class="chk-row"><input type="checkbox" id="chk-cut-inner" checked /> Taie interioarele prima data</label>
-                  <label class="chk-row"><input type="checkbox" id="chk-opt-paths" checked /> Optimizeaza traseele</label>
+                  <label class="chk-row"><input type="checkbox" id="chk-cut-inner" checked /> <span data-i18n="chk_inner">Taie interioarele prima data</span></label>
+                  <label class="chk-row"><input type="checkbox" id="chk-opt-paths" checked /> <span data-i18n="chk_opt">Optimizeaza traseele</span></label>
                 </div>
               </div>
-              <div class="origin-grid" id="job-origin-grid" title="Punct origine lucrare (Job Origin)">
+              <div class="origin-grid" id="job-origin-grid" title="Job Origin">
                 <button data-origin="tl"></button><button data-origin="tc"></button><button data-origin="tr"></button>
                 <button data-origin="ml"></button><button data-origin="mc"></button><button data-origin="mr"></button>
                 <button data-origin="bl" class="active"></button><button data-origin="bc"></button><button data-origin="br"></button>
@@ -407,7 +402,7 @@
               </div>
 
               <div class="jog-controls">
-                <label>Pas (mm)
+                <label><span data-i18n="lbl_step">Pas (mm)</span>
                   <select id="jog-step">
                     <option value="0.1">0.1 mm</option>
                     <option value="1">1 mm</option>
@@ -416,17 +411,17 @@
                     <option value="50">50 mm</option>
                   </select>
                 </label>
-                <label>Viteza (mm/min)
+                <label><span data-i18n="lbl_jog_speed">Viteza (mm/min)</span>
                   <input type="number" id="jog-speed" value="3000" min="100" max="20000" step="100" />
                 </label>
                 <div class="fire-row">
-                  <button id="btn-fire-laser" class="btn warning full">🔥 Fire Test</button>
-                  <input type="number" id="fire-power" value="1.0" min="0.1" max="5" step="0.2" class="tiny-input" title="Putere focalizare (%)" /><span>%</span>
+                  <button id="btn-fire-laser" class="btn warning full" data-i18n="btn_fire">🔥 Fire Test</button>
+                  <input type="number" id="fire-power" value="1.0" min="0.1" max="5" step="0.2" class="tiny-input" title="Focus Power (%)" /><span>%</span>
                 </div>
                 <div class="quick-move-btns">
-                  <button id="btn-set-origin" class="btn">⌖ Set 0,0</button>
-                  <button id="btn-go-origin" class="btn">↩ Mergi la 0</button>
-                  <button id="btn-unlock" class="btn">🔓 Unlock $X</button>
+                  <button id="btn-set-origin" class="btn" data-i18n="btn_set0">⌖ Set 0,0</button>
+                  <button id="btn-go-origin" class="btn" data-i18n="btn_go0">↩ Mergi la 0</button>
+                  <button id="btn-unlock" class="btn" data-i18n="btn_unlock">🔓 Unlock $X</button>
                 </div>
               </div>
             </div>
@@ -436,24 +431,24 @@
           <div class="tab-pane" id="ltab-camera">
             <div class="cam-controls">
               <div class="cam-row">
-                <select id="cam-select"><option value="">Camera implicita</option></select>
-                <button id="btn-cam-start" class="btn primary">📷 Porneste</button>
+                <select id="cam-select"><option value="" data-i18n="cam_default">Camera implicita</option></select>
+                <button id="btn-cam-start" class="btn primary" data-i18n="cam_start">📷 Porneste</button>
               </div>
               <div class="cam-video-box">
                 <video id="cam-video" playsinline muted></video>
-                <span id="cam-placeholder">Porneste camera web USB pentru aliniere pe masa</span>
+                <span id="cam-placeholder" data-i18n="cam_placeholder">Porneste camera web USB pentru aliniere pe masa</span>
               </div>
               <div class="cam-actions">
-                <button id="btn-cam-capture" class="btn success" disabled>📸 Actualizeaza Fundal</button>
-                <button id="btn-cam-calibrate" class="btn" disabled>🎯 Calibreaza 4 Colturi</button>
+                <button id="btn-cam-capture" class="btn success" data-i18n="cam_capture" disabled>📸 Actualizeaza Fundal</button>
+                <button id="btn-cam-calibrate" class="btn" data-i18n="cam_calibrate" disabled>🎯 Calibreaza 4 Colturi</button>
               </div>
               <div class="cam-opts">
-                <label class="chk-row"><input type="checkbox" id="chk-cam-show" checked /> Arata fundal pe masa</label>
-                <label class="chk-row">Opacitate <input type="range" id="cam-opacity" min="10" max="100" value="55" /></label>
+                <label class="chk-row"><input type="checkbox" id="chk-cam-show" checked /> <span data-i18n="cam_show">Arata fundal pe masa</span></label>
+                <label class="chk-row"><span data-i18n="cam_opacity">Opacitate</span> <input type="range" id="cam-opacity" min="10" max="100" value="55" /></label>
                 <div class="cam-flip-row">
                   <label class="chk-row"><input type="checkbox" id="chk-cam-fliph" /> Flip H</label>
                   <label class="chk-row"><input type="checkbox" id="chk-cam-flipv" /> Flip V</label>
-                  <button id="btn-cam-clear" class="mini-btn">Sterge fundal</button>
+                  <button id="btn-cam-clear" class="mini-btn" data-i18n="cam_clear">Sterge fundal</button>
                 </div>
               </div>
             </div>
@@ -468,12 +463,12 @@
               <button class="mini-btn" data-cmd="$H">$H</button>
               <button class="mini-btn" data-cmd="$X">$X</button>
               <button class="mini-btn danger" id="btn-soft-reset" title="Ctrl+X Reset">Reset</button>
-              <button class="mini-btn" id="btn-clear-console">Curata</button>
+              <button class="mini-btn" id="btn-clear-console" data-i18n="con_clear">Curata</button>
             </div>
             <div class="console-log" id="console-log"></div>
             <form class="console-form" id="console-form">
-              <input type="text" id="console-input" placeholder="Comanda G-code / GRBL (ex: G0 X10 Y10)" autocomplete="off" />
-              <button type="submit" class="btn primary">Trimite</button>
+              <input type="text" id="console-input" data-i18n-placeholder="con_placeholder" placeholder="Comanda G-code / GRBL (ex: G0 X10 Y10)" autocomplete="off" />
+              <button type="submit" class="btn primary" data-i18n="con_send">Trimite</button>
             </form>
           </div>
         </section>
@@ -490,7 +485,7 @@
   <div id="modal-preview" class="modal hidden">
     <div class="modal-card large">
       <div class="modal-head">
-        <h3>Previzualizare Traseu & Simulator Laser</h3>
+        <h3 data-i18n="mod_preview_title">Previzualizare Traseu & Simulator Laser</h3>
         <button class="close-modal" data-close="modal-preview">✕</button>
       </div>
       <div class="preview-stats" id="preview-stats"></div>
@@ -500,7 +495,7 @@
       <div class="preview-controls">
         <button id="prev-play" class="btn primary">▶ Play</button>
         <input type="range" id="prev-slider" min="0" max="1000" value="1000" />
-        <label>Viteza:
+        <label><span data-i18n="mod_prev_speed">Viteza:</span>
           <select id="prev-speed">
             <option value="3">3x</option>
             <option value="15" selected>15x</option>
@@ -508,8 +503,8 @@
             <option value="120">120x</option>
           </select>
         </label>
-        <label class="chk-row"><input type="checkbox" id="prev-travels" checked /> Arata deplasari (G0)</label>
-        <button id="prev-export" class="btn success">💾 Salveaza G-code</button>
+        <label class="chk-row"><input type="checkbox" id="prev-travels" checked /> <span data-i18n="mod_prev_travels">Arata deplasari (G0)</span></label>
+        <button id="prev-export" class="btn success" data-i18n="mod_prev_save">💾 Salveaza G-code</button>
       </div>
     </div>
   </div>
@@ -518,44 +513,44 @@
   <div id="modal-machine" class="modal hidden">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>Setari Masina Laser (GRBL)</h3>
+        <h3 data-i18n="mod_machine_title">Setari Masina Laser (GRBL)</h3>
         <button class="close-modal" data-close="modal-machine">✕</button>
       </div>
       <div class="modal-body form-grid">
         <div class="span-2 preset-machine-bar">
-          <button id="btn-preset-x5pro" class="btn primary full" type="button">⚡ Aplica Profil Mecpow X5 Pro (600×600 mm, 30W/33W, M4)</button>
+          <button id="btn-preset-x5pro" class="btn primary full" type="button" data-i18n="mod_x5_preset">⚡ Aplica Profil Mecpow X5 Pro (600×600 mm, 30W/33W, M4)</button>
         </div>
-        <label>Latime masa X (mm) <input type="number" id="ms-width" min="50" max="3000" /></label>
-        <label>Inaltime masa Y (mm) <input type="number" id="ms-height" min="50" max="3000" /></label>
-        <label>Origine masina
+        <label><span data-i18n="mod_bed_w">Latime masa X (mm)</span> <input type="number" id="ms-width" min="50" max="3000" /></label>
+        <label><span data-i18n="mod_bed_h">Inaltime masa Y (mm)</span> <input type="number" id="ms-height" min="50" max="3000" /></label>
+        <label><span data-i18n="mod_origin">Origine masina</span>
           <select id="ms-origin">
-            <option value="bottom-left">Stanga-Jos (Standard GRBL)</option>
-            <option value="top-left">Stanga-Sus</option>
+            <option value="bottom-left" data-i18n="mod_origin_bl">Stanga-Jos (Standard GRBL)</option>
+            <option value="top-left" data-i18n="mod_origin_tl">Stanga-Sus</option>
           </select>
         </label>
-        <label>S-Value Max ($30) <input type="number" id="ms-smax" min="100" max="10000" /></label>
-        <label>Mod Laser GRBL
+        <label><span data-i18n="mod_smax">S-Value Max ($30)</span> <input type="number" id="ms-smax" min="100" max="10000" /></label>
+        <label><span data-i18n="mod_lasermode">Mod Laser GRBL</span>
           <select id="ms-lasermode">
-            <option value="M4">M4 — Putere Dinamica (Recomandat GRBL 1.1)</option>
-            <option value="M3">M3 — Putere Constanta</option>
+            <option value="M4" data-i18n="mod_m4">M4 — Putere Dinamica (Recomandat GRBL 1.1)</option>
+            <option value="M3" data-i18n="mod_m3">M3 — Putere Constanta</option>
           </select>
         </label>
-        <label>Viteza rapida (mm/min) <input type="number" id="ms-travel" min="500" max="28000" /></label>
-        <label>Putere Frame (%) <input type="number" id="ms-frame-power" min="0" max="10" step="0.2" /></label>
-        <label>Viteza Frame (mm/min) <input type="number" id="ms-frame-speed" min="200" max="15000" /></label>
-        <label>Baud Rate USB
+        <label><span data-i18n="mod_travel">Viteza rapida (mm/min)</span> <input type="number" id="ms-travel" min="500" max="28000" /></label>
+        <label><span data-i18n="mod_frame_pwr">Putere Frame (%)</span> <input type="number" id="ms-frame-power" min="0" max="10" step="0.2" /></label>
+        <label><span data-i18n="mod_frame_spd">Viteza Frame (mm/min)</span> <input type="number" id="ms-frame-speed" min="200" max="15000" /></label>
+        <label><span data-i18n="mod_baud">Baud Rate USB</span>
           <select id="ms-baud">
             <option value="115200">115200 (GRBL 1.1 Standard)</option>
             <option value="250000">250000</option>
             <option value="57600">57600</option>
           </select>
         </label>
-        <label class="span-2">G-code Pornire <textarea id="ms-start-gcode" rows="2"></textarea></label>
-        <label class="span-2">G-code Final <textarea id="ms-end-gcode" rows="2"></textarea></label>
+        <label class="span-2"><span data-i18n="mod_start_gc">G-code Pornire</span> <textarea id="ms-start-gcode" rows="2"></textarea></label>
+        <label class="span-2"><span data-i18n="mod_end_gc">G-code Final</span> <textarea id="ms-end-gcode" rows="2"></textarea></label>
       </div>
       <div class="modal-foot">
-        <button class="btn" data-close="modal-machine">Anuleaza</button>
-        <button id="ms-save" class="btn primary">Salveaza Setarile</button>
+        <button class="btn" data-close="modal-machine" data-i18n="btn_cancel">Anuleaza</button>
+        <button id="ms-save" class="btn primary" data-i18n="btn_save_settings">Salveaza Setarile</button>
       </div>
     </div>
   </div>
@@ -564,18 +559,18 @@
   <div id="modal-offset" class="modal hidden">
     <div class="modal-card small">
       <div class="modal-head">
-        <h3>Generare Contur Offset</h3>
+        <h3 data-i18n="mod_offset_title">Generare Contur Offset</h3>
         <button class="close-modal" data-close="modal-offset">✕</button>
       </div>
       <div class="modal-body form-grid">
-        <label class="span-2">Distanta Offset (mm) (+ exterior / - interior)
+        <label class="span-2"><span data-i18n="mod_offset_dist">Distanta Offset (mm) (+ exterior / - interior)</span>
           <input type="number" id="offset-dist" value="3" step="0.5" min="-50" max="50" />
         </label>
-        <label class="chk-row span-2"><input type="checkbox" id="offset-delete-orig" /> Sterge forma originala</label>
+        <label class="chk-row span-2"><input type="checkbox" id="offset-delete-orig" /> <span data-i18n="mod_offset_del">Sterge forma originala</span></label>
       </div>
       <div class="modal-foot">
-        <button class="btn" data-close="modal-offset">Anuleaza</button>
-        <button id="btn-apply-offset" class="btn primary">Aplica Offset</button>
+        <button class="btn" data-close="modal-offset" data-i18n="btn_cancel">Anuleaza</button>
+        <button id="btn-apply-offset" class="btn primary" data-i18n="mod_offset_apply">Aplica Offset</button>
       </div>
     </div>
   </div>
@@ -584,91 +579,91 @@
   <div id="modal-array" class="modal hidden">
     <div class="modal-card small">
       <div class="modal-head">
-        <h3>Multiplicare in Grila (Grid Array)</h3>
+        <h3 data-i18n="mod_array_title">Multiplicare in Grila (Grid Array)</h3>
         <button class="close-modal" data-close="modal-array">✕</button>
       </div>
       <div class="modal-body form-grid">
-        <label>Coloane (X) <input type="number" id="arr-cols" value="3" min="1" max="50" /></label>
-        <label>Randuri (Y) <input type="number" id="arr-rows" value="2" min="1" max="50" /></label>
-        <label>Spatiere X (mm) <input type="number" id="arr-gapx" value="5" step="1" /></label>
-        <label>Spatiere Y (mm) <input type="number" id="arr-gapy" value="5" step="1" /></label>
+        <label><span data-i18n="mod_arr_cols">Coloane (X)</span> <input type="number" id="arr-cols" value="3" min="1" max="50" /></label>
+        <label><span data-i18n="mod_arr_rows">Randuri (Y)</span> <input type="number" id="arr-rows" value="2" min="1" max="50" /></label>
+        <label><span data-i18n="mod_arr_gx">Spatiere X (mm)</span> <input type="number" id="arr-gapx" value="5" step="1" /></label>
+        <label><span data-i18n="mod_arr_gy">Spatiere Y (mm)</span> <input type="number" id="arr-gapy" value="5" step="1" /></label>
       </div>
       <div class="modal-foot">
-        <button class="btn" data-close="modal-array">Anuleaza</button>
-        <button id="btn-apply-array" class="btn primary">Genereaza Grila</button>
+        <button class="btn" data-close="modal-array" data-i18n="btn_cancel">Anuleaza</button>
+        <button id="btn-apply-array" class="btn primary" data-i18n="mod_arr_apply">Genereaza Grila</button>
       </div>
     </div>
   </div>
 
-  <!-- MODAL: PRINT & CUT (SEGMENTARE TIPARE MARI + ALINIERE 2 TINTE) -->
+  <!-- MODAL: PRINT & CUT -->
   <div id="modal-printcut" class="modal hidden">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>✂ Print & Cut — Tipare Mari & Aliniere 2 Tinte</h3>
+        <h3 data-i18n="mod_pc_title">✂ Print & Cut — Tipare Mari & Aliniere 2 Tinte</h3>
         <button class="close-modal" data-close="modal-printcut">✕</button>
       </div>
       <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
         <div class="pc-section">
-          <h4>1. Segmentare automata pe dimensiunea mesei (Tiling)</h4>
+          <h4 data-i18n="mod_pc_s1">1. Segmentare automata pe dimensiunea mesei (Tiling)</h4>
           <div class="form-grid" style="margin-top:6px;">
-            <label>Latime segment X (mm) <input type="number" id="pc-tile-w" value="560" min="50" max="2000" /></label>
-            <label>Inaltime segment Y (mm) <input type="number" id="pc-tile-h" value="560" min="50" max="2000" /></label>
-            <label class="chk-row span-2"><input type="checkbox" id="pc-add-marks" checked /> Adauga marcaje cruce (+) de aliniere pe fiecare segment</label>
+            <label><span data-i18n="mod_pc_tw">Latime segment X (mm)</span> <input type="number" id="pc-tile-w" value="560" min="50" max="2000" /></label>
+            <label><span data-i18n="mod_pc_th">Inaltime segment Y (mm)</span> <input type="number" id="pc-tile-h" value="560" min="50" max="2000" /></label>
+            <label class="chk-row span-2"><input type="checkbox" id="pc-add-marks" checked /> <span data-i18n="mod_pc_marks">Adauga marcaje cruce (+) de aliniere pe fiecare segment</span></label>
           </div>
           <div style="display:flex;gap:6px;margin-top:8px;">
-            <button id="btn-pc-calc" class="btn primary">Calculeaza Segmente</button>
-            <button id="btn-pc-clear-overlay" class="btn">Ascunde Grila Segmente</button>
+            <button id="btn-pc-calc" class="btn primary" data-i18n="mod_pc_calc">Calculeaza Segmente</button>
+            <button id="btn-pc-clear-overlay" class="btn" data-i18n="mod_pc_hide">Ascunde Grila Segmente</button>
           </div>
           <div id="pc-tiles-list" class="pc-tiles-list"></div>
         </div>
 
         <div class="pc-section">
-          <h4>2. Aliniere Print & Cut (dupa mutarea materialului)</h4>
-          <p class="pc-hint">Dupa ce glisezi materialul pentru segmentul urmator, muta laserul (cu Fire 1%) pe cele 2 cruci gravate si apasa „Citeste Laser”.</p>
+          <h4 data-i18n="mod_pc_s2">2. Aliniere Print & Cut (dupa mutarea materialului)</h4>
+          <p class="pc-hint" data-i18n="mod_pc_hint">Dupa ce glisezi materialul pentru segmentul urmator, muta laserul (cu Fire 1%) pe cele 2 cruci gravate si apasa „📍”.</p>
           <div class="form-grid" style="margin-top:6px;">
-            <label>Tinta 1 Design X / Y (mm)
+            <label><span data-i18n="mod_pc_t1d">Tinta 1 Design X / Y (mm)</span>
               <div class="xy-pair"><input type="number" id="pc-d1x" value="20" step="0.5" /><input type="number" id="pc-d1y" value="20" step="0.5" /></div>
             </label>
-            <label>Tinta 1 Fizica Laser X / Y
-              <div class="xy-pair"><input type="number" id="pc-m1x" value="20" step="0.5" /><input type="number" id="pc-m1y" value="20" step="0.5" /><button id="btn-pc-read1" class="mini-btn" title="Citeste pozitia curenta GRBL">📍</button></div>
+            <label><span data-i18n="mod_pc_t1m">Tinta 1 Fizica Laser X / Y</span>
+              <div class="xy-pair"><input type="number" id="pc-m1x" value="20" step="0.5" /><input type="number" id="pc-m1y" value="20" step="0.5" /><button id="btn-pc-read1" class="mini-btn">📍</button></div>
             </label>
-            <label>Tinta 2 Design X / Y (mm)
+            <label><span data-i18n="mod_pc_t2d">Tinta 2 Design X / Y (mm)</span>
               <div class="xy-pair"><input type="number" id="pc-d2x" value="500" step="0.5" /><input type="number" id="pc-d2y" value="20" step="0.5" /></div>
             </label>
-            <label>Tinta 2 Fizica Laser X / Y
-              <div class="xy-pair"><input type="number" id="pc-m2x" value="500" step="0.5" /><input type="number" id="pc-m2y" value="20" step="0.5" /><button id="btn-pc-read2" class="mini-btn" title="Citeste pozitia curenta GRBL">📍</button></div>
+            <label><span data-i18n="mod_pc_t2m">Tinta 2 Fizica Laser X / Y</span>
+              <div class="xy-pair"><input type="number" id="pc-m2x" value="500" step="0.5" /><input type="number" id="pc-m2y" value="20" step="0.5" /><button id="btn-pc-read2" class="mini-btn">📍</button></div>
             </label>
           </div>
           <div style="display:flex;align-items:center;gap:8px;margin-top:8px;">
-            <button id="btn-pc-activate" class="btn success">Activeaza Alinierea</button>
-            <button id="btn-pc-reset" class="btn">Reseteaza</button>
-            <span id="pc-align-status" class="pc-status">Inactiva</span>
+            <button id="btn-pc-activate" class="btn success" data-i18n="mod_pc_act">Activeaza Alinierea</button>
+            <button id="btn-pc-reset" class="btn" data-i18n="mod_pc_rst">Reseteaza</button>
+            <span id="pc-align-status" class="pc-status" data-i18n="mod_pc_inactive">Inactiva</span>
           </div>
         </div>
       </div>
       <div class="modal-foot">
-        <button class="btn" data-close="modal-printcut">Inchide</button>
+        <button class="btn" data-close="modal-printcut" data-i18n="btn_close">Inchide</button>
       </div>
     </div>
   </div>
 
-  <!-- MODAL: CAMERA 4-CORNER PERSPECTIVE CALIBRATION -->
+  <!-- MODAL: CAMERA 4-CORNER CALIBRATION -->
   <div id="modal-camera-cal" class="modal hidden">
     <div class="modal-card large">
       <div class="modal-head">
-        <h3>🎯 Calibrare Camera — Trage cele 4 colturi pe colturile mesei laser</h3>
+        <h3 data-i18n="mod_camcal_title">🎯 Calibrare Camera — Trage cele 4 colturi pe colturile mesei laser</h3>
         <button class="close-modal" data-close="modal-camera-cal">✕</button>
       </div>
       <div class="preview-stats">
-        <span>Trage punctele <strong>1 (Stanga-Sus)</strong>, <strong>2 (Dreapta-Sus)</strong>, <strong>3 (Dreapta-Jos)</strong>, <strong>4 (Stanga-Jos)</strong> exact pe colturile suprafetei de lucru a laserului.</span>
+        <span data-i18n-html="mod_camcal_hint">Trage punctele <strong>1 (Stanga-Sus)</strong>, <strong>2 (Dreapta-Sus)</strong>, <strong>3 (Dreapta-Jos)</strong>, <strong>4 (Stanga-Jos)</strong> exact pe colturile suprafetei de lucru a laserului.</span>
       </div>
       <div class="preview-canvas-wrap">
         <canvas id="cam-cal-canvas"></canvas>
       </div>
       <div class="modal-foot">
-        <button id="btn-cam-cal-reset" class="btn">Reseteaza Colturi</button>
-        <button class="btn" data-close="modal-camera-cal">Anuleaza</button>
-        <button id="btn-cam-cal-save" class="btn primary">Salveaza & Aplica Calibrarea</button>
+        <button id="btn-cam-cal-reset" class="btn" data-i18n="mod_camcal_reset">Reseteaza Colturi</button>
+        <button class="btn" data-close="modal-camera-cal" data-i18n="btn_cancel">Anuleaza</button>
+        <button id="btn-cam-cal-save" class="btn primary" data-i18n="mod_camcal_save">Salveaza & Aplica Calibrarea</button>
       </div>
     </div>
   </div>
@@ -677,16 +672,16 @@
   <div id="modal-gcode-import" class="modal hidden">
     <div class="modal-card small">
       <div class="modal-head">
-        <h3>📄 Fisier G-code detectat</h3>
+        <h3 data-i18n="mod_gc_title">📄 Fisier G-code detectat</h3>
         <button class="close-modal" data-close="modal-gcode-import">✕</button>
       </div>
       <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
         <div id="gcode-import-info" style="font-size:12px;color:var(--text);"></div>
-        <button id="btn-gc-mode-direct" class="btn primary full" style="text-align:left;padding:10px;">
+        <button id="btn-gc-mode-direct" class="btn primary full" style="text-align:left;padding:10px;" data-i18n-html="mod_gc_direct">
           ▶ Rulare Directa & Simulare (Recomandat)<br/>
           <small style="font-weight:400;opacity:0.85;">Pastreaza exact puterile, vitezele si trecerile originale din fisier.</small>
         </button>
-        <button id="btn-gc-mode-vector" class="btn full" style="text-align:left;padding:10px;">
+        <button id="btn-gc-mode-vector" class="btn full" style="text-align:left;padding:10px;" data-i18n-html="mod_gc_vector">
           ✎ Importa pe Masa (Vectori Editabili)<br/>
           <small style="font-weight:400;color:var(--text-dim);">Transforma traseele G1/G2/G3 in forme editabile pe straturi.</small>
         </button>

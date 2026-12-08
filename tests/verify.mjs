@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createInitialState, MATERIAL_PRESETS } from '../src/state.js';
+import { createInitialState, MATERIAL_PRESETS, store } from '../src/state.js';
+import { setLang, t, getMaterialDisplay } from '../src/i18n.js';
 import { buildVectorText } from '../src/font.js';
 import {
   getWorldPolylines,
@@ -230,7 +231,26 @@ assert.equal(lb.layerConfigs[1].mode, 'fill');
 assert.equal(lb.objects.length, 3, 'Should import Rect + Bezier Path + Ellipse as 3 vector objects');
 assert.equal(lb.textSpecs.length, 1, 'Should import Text shape');
 
-console.log('14. Verificare fisiere HTML, CSS & Launcher...');
+console.log('14. Verificare stergere strat cu desene + traducere RO/EN (i18n)...');
+store.state.objects = [
+  { id: 'd1', type: 'rect', layerId: 'C02', cx: 50, cy: 50, w: 20, h: 20 },
+  { id: 'd2', type: 'rect', layerId: 'C02', cx: 80, cy: 50, w: 20, h: 20 },
+  { id: 'd3', type: 'rect', layerId: 'C03', cx: 120, cy: 50, w: 20, h: 20 },
+];
+const removedCount = store.deleteLayerObjects('C02');
+assert.equal(removedCount, 2, 'Should delete all 2 shapes on layer C02');
+assert.equal(store.state.objects.length, 1, 'Only layer C03 shape should remain');
+assert.equal(store.getUsedLayers().length, 1);
+store.undo();
+assert.equal(store.state.objects.length, 3, 'Undo should restore deleted layer and shapes');
+
+setLang('en');
+assert.equal(t('tb_sim'), '▶ Preview');
+assert.ok(getMaterialDisplay(MATERIAL_PRESETS[0]).name.includes('Natural Leather'));
+setLang('ro');
+assert.equal(t('tb_sim'), '▶ Simulare');
+
+console.log('15. Verificare fisiere HTML, CSS & Launcher...');
 assert.ok(fs.existsSync(path.join(root, 'index.html')));
 assert.ok(fs.existsSync(path.join(root, 'styles.css')));
 assert.ok(fs.existsSync(path.join(root, 'server.js')));
