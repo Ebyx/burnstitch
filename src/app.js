@@ -8,11 +8,11 @@ import {
   createPathObjectFromWorldSubpaths,
 } from './geometry.js';
 import { buildVectorText } from './font.js';
-import { importSVG, importDXF, loadImageFile } from './importers.js';
+import { importSVG, importDXF, importGcode, loadImageFile } from './importers.js';
 import { generateGcode, generateFrameGcode } from './cam.js';
 import { GrblController } from './grbl.js';
 import { CadCanvas } from './canvas.js';
-import { PreviewSimulator } from './preview.js';
+import { PreviewSimulator, parseGcodeToSegments } from './preview.js';
 import { buildPatternTiles, makeRegistrationMark, computePrintCutAlignment } from './printcut.js';
 import { CameraManager } from './camera.js';
 
@@ -60,9 +60,11 @@ function appendConsole(type, msg) {
   logEl.scrollTop = logEl.scrollHeight;
 }
 
-// ---------- Active Print & Cut Alignment Transform ----------
+// ---------- Active Print & Cut Alignment Transform & External G-code Runner ----------
 let activeAlignTransform = null;
 let currentTilePlan = null;
+let pendingGcodeFile = null; // { name, text }
+let loadedExternalGcode = null; // { name, text, lines, parsed }
 
 // ---------- Camera Manager ----------
 const camera = new CameraManager();
@@ -1136,6 +1138,15 @@ async function handleFiles(fileList) {
         store.addObjects(objs);
         cad.fitSelection();
         showToast(`Importat DXF: ${objs.length} strat(uri) din ${file.name}`);
+      } else if (['nc', 'gcode', 'gc', 'tap'].includes(ext)) {
+        const txt = await file.text();
+        pendingGcodeFile = { name: file.name, text: txt };
+        const parsed = parseGcodeToSegments(txt, store.state.machine.sMax, store.state.machine.travelSpeed);
+        $('gcode-import-info').innerHTML = `
+          <strong>${file.name}</strong><br/>
+          ${parsed.lineCount.toLocaleString()} linii • Zona: ${parsed.bounds.width.toFixed(1)} × ${parsed.bounds.height.toFixed(1)} mm • Timp estimat: ~${formatDuration(parsed.estimatedSec)}
+        `;
+        openModal('modal-gcode-import');
       } else if (['png', 'jpg', 'jpeg', 'bmp', 'webp'].includes(ext)) {
         const imgObj = await loadImageFile(file, { bedWidth, bedHeight });
         store.state.layers.C15.mode = 'image';
@@ -1163,26 +1174,44 @@ document.querySelectorAll('[data-close]').forEach(btn => {
   btn.addEventListener('click', () => closeModal(btn.dataset.close));
 });
 
-function openPreviewModal() {
-  const result = generateGcode(store.state, { alignTransform: activeAlignTransform });
-  if (!result.gcode) {
-    showToast('Nu exista obiecte active pentru simulare/export.');
-    return;
+function openPreviewModal(overrideGcode = null) {
+  let gcodeText = '';
+  let stats = null;
+
+  if (overrideGcode) {
+    gcodeText = overrideGcode.text;
+    const p = overrideGcode.parsed;
+    stats = {
+      estimatedSec: p.estimatedSec,
+      cutDistMm: p.cutDistMm,
+      travelDistMm: p.travelDistMm,
+      lineCount: p.lineCount,
+      bounds: p.bounds,
+    };
+  } else {
+    const result = generateGcode(store.state, { alignTransform: activeAlignTransform });
+    if (!result.gcode) {
+      showToast('Nu exista obiecte active pentru simulare/export.');
+      return;
+    }
+    store.state.lastGcode = result;
+    gcodeText = result.gcode;
+    stats = result.stats;
   }
-  store.state.lastGcode = result;
-  const s = result.stats;
+
+  const s = stats;
   $('preview-stats').innerHTML = `
     <span>⏱ Timp: <strong>${formatDuration(s.estimatedSec)}</strong></span>
     <span>🔥 Taiere: <strong>${(s.cutDistMm / 1000).toFixed(2)} m</strong></span>
     <span>✈ Rapid: <strong>${(s.travelDistMm / 1000).toFixed(2)} m</strong></span>
     <span>📄 Linii: <strong>${s.lineCount.toLocaleString()}</strong></span>
     <span>📐 Zona: <strong>${s.bounds.width.toFixed(1)} × ${s.bounds.height.toFixed(1)} mm</strong></span>
-    ${activeAlignTransform ? `<span style="color:#22c55e;">✂ Print&Cut: <strong>Activ (${activeAlignTransform.angleDeg.toFixed(1)}°)</strong></span>` : ''}
+    ${overrideGcode ? `<span style="color:var(--orange);">📄 G-code extern: <strong>${overrideGcode.name}</strong></span>` : (activeAlignTransform ? `<span style="color:#22c55e;">✂ Print&Cut: <strong>Activ (${activeAlignTransform.angleDeg.toFixed(1)}°)</strong></span>` : '')}
   `;
   openModal('modal-preview');
   setTimeout(() => {
     simulator.showTravels = $('prev-travels').checked;
-    simulator.load(result.gcode, {
+    simulator.load(gcodeText, {
       sMax: store.state.machine.sMax,
       bedWidth: store.state.machine.bedWidth,
       bedHeight: store.state.machine.bedHeight,
@@ -1190,6 +1219,51 @@ function openPreviewModal() {
     $('prev-slider').value = '1000';
     $('prev-play').textContent = '▶ Play';
   }, 30);
+}
+
+function loadExternalGcodeDirect(name, text, openSim = true) {
+  const parsed = parseGcodeToSegments(text, store.state.machine.sMax, store.state.machine.travelSpeed);
+  if (!parsed.segments.length) {
+    showToast('Fisierul G-code nu contine miscari valide.');
+    return;
+  }
+  loadedExternalGcode = {
+    name,
+    text,
+    lines: text.split(/\r?\n/),
+    parsed,
+  };
+  $('ext-gcode-name').textContent = name;
+  $('ext-gcode-meta').textContent = `${parsed.lineCount.toLocaleString()} linii | ${parsed.bounds.width.toFixed(1)}×${parsed.bounds.height.toFixed(1)}mm | ~${formatDuration(parsed.estimatedSec)}`;
+  $('ext-gcode-box').classList.remove('hidden');
+
+  // Switch to Laser tab so user sees Send/Frame controls immediately
+  if (!uiLayout.showRight) uiLayout.showRight = true;
+  if (uiLayout.compactMode) activateCompactTab('laser');
+  applyUiLayout();
+
+  if (openSim) openPreviewModal(loadedExternalGcode);
+  showToast(`G-code "${name}" pregatit pentru rulare directa USB.`);
+}
+
+function importGcodeAsVectors(name, text) {
+  const { bedWidth, bedHeight, sMax } = store.state.machine;
+  const res = importGcode(text, { bedWidth, bedHeight, sMax, fileName: name.replace(/\.[^.]+$/, '') });
+  if (!res.objects.length) {
+    showToast('Nu au fost gasite trasee laser (G1/G2/G3 cu M3/M4 S>0) in fisierul G-code.', 4000);
+    return;
+  }
+  for (const hint of res.layerHints) {
+    const l = store.state.layers[hint.layerId];
+    if (l && !l.isTool) {
+      l.mode = 'line';
+      l.speed = hint.speed;
+      l.maxPower = hint.maxPower;
+    }
+  }
+  store.addObjects(res.objects);
+  cad.fitSelection();
+  showToast(`Importat G-code pe masa: ${res.objects.length} strat(uri) vectoriale editabile.`);
 }
 
 // ---------- Wire All Actions ----------
@@ -1257,7 +1331,65 @@ function bindAllActions() {
   $('btn-export-gcode').addEventListener('click', exportGcode);
   $('prev-export').addEventListener('click', exportGcode);
 
-  $('btn-preview').addEventListener('click', openPreviewModal);
+  $('btn-preview').addEventListener('click', () => openPreviewModal());
+
+  // External G-code Runner & Import Choice Modal
+  $('btn-run-gcode-file').addEventListener('click', () => $('file-run-gcode').click());
+  $('file-run-gcode').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const txt = await file.text();
+    loadExternalGcodeDirect(file.name, txt, true);
+  });
+
+  $('btn-gc-mode-direct').addEventListener('click', () => {
+    closeModal('modal-gcode-import');
+    if (pendingGcodeFile) loadExternalGcodeDirect(pendingGcodeFile.name, pendingGcodeFile.text, true);
+  });
+  $('btn-gc-mode-vector').addEventListener('click', () => {
+    closeModal('modal-gcode-import');
+    if (pendingGcodeFile) importGcodeAsVectors(pendingGcodeFile.name, pendingGcodeFile.text);
+  });
+
+  $('btn-ext-gcode-close').addEventListener('click', () => {
+    loadedExternalGcode = null;
+    $('ext-gcode-box').classList.add('hidden');
+  });
+  $('btn-ext-preview').addEventListener('click', () => {
+    if (loadedExternalGcode) openPreviewModal(loadedExternalGcode);
+  });
+  $('btn-ext-to-canvas').addEventListener('click', () => {
+    if (loadedExternalGcode) importGcodeAsVectors(loadedExternalGcode.name, loadedExternalGcode.text);
+  });
+  $('btn-ext-frame').addEventListener('click', async () => {
+    if (!grbl.connected) return showToast('Conecteaza laserul USB pentru Framing.');
+    if (!loadedExternalGcode) return;
+    const b = loadedExternalGcode.parsed.bounds;
+    const sMax = store.state.machine.sMax || 1000;
+    const fS = Math.round(((store.state.machine.framePower || 1.0) / 100) * sMax);
+    const fF = store.state.machine.frameSpeed || 3000;
+    const cmds = [
+      'G21', 'G90', 'M5',
+      `G0 X${b.minX.toFixed(2)} Y${b.minY.toFixed(2)}`,
+      ...(fS > 0 ? [`M3 S${fS}`] : []),
+      `G1 X${b.maxX.toFixed(2)} Y${b.minY.toFixed(2)} F${fF}`,
+      `G1 X${b.maxX.toFixed(2)} Y${b.maxY.toFixed(2)} F${fF}`,
+      `G1 X${b.minX.toFixed(2)} Y${b.maxY.toFixed(2)} F${fF}`,
+      `G1 X${b.minX.toFixed(2)} Y${b.minY.toFixed(2)} F${fF}`,
+      'M5',
+    ];
+    await grbl.streamGcode(cmds);
+  });
+  $('btn-ext-send').addEventListener('click', async () => {
+    if (!grbl.connected) return showToast('Conecteaza laserul USB mai intai.');
+    if (!loadedExternalGcode) return;
+    try {
+      await grbl.streamGcode(loadedExternalGcode.lines);
+    } catch (err) {
+      showToast(err.message, 4000);
+    }
+  });
   $('prev-play').addEventListener('click', () => {
     if (simulator.playing) {
       simulator.stop();

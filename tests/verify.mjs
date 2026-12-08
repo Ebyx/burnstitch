@@ -17,7 +17,7 @@ import {
   smoothPolylineChaikin,
   testMarqueeSelection,
 } from '../src/geometry.js';
-import { importDXF } from '../src/importers.js';
+import { importDXF, importGcode } from '../src/importers.js';
 import { generateGcode, generateFrameGcode } from '../src/cam.js';
 import { parseGcodeToSegments } from '../src/preview.js';
 import { buildPatternTiles, computePrintCutAlignment } from '../src/printcut.js';
@@ -160,7 +160,30 @@ assert.equal(testMarqueeSelection(frameObj, { minX: 80, maxX: 120, minY: 80, max
 // In Fill mode, crossing inside the filled area MUST select
 assert.equal(testMarqueeSelection(frameObj, { minX: 80, maxX: 120, minY: 80, maxY: 120 }, 'crossing', true), true);
 
-console.log('12. Verificare fisiere HTML, CSS & Launcher...');
+console.log('12. Verificare import G-code (G1 + arce G2/G3 + grupare straturi)...');
+const sampleGcode = [
+  'G21', 'G90', 'M4 S0',
+  'G0 X10 Y10',
+  'G1 X60 Y10 S800 F900',
+  'G1 X60 Y50',
+  'G1 X10 Y50',
+  'G1 X10 Y10',
+  'M5',
+  'G0 X35 Y30',
+  'M4 S200',
+  'G2 X35 Y30 I10 J0 F4000',
+  'M5',
+].join('\n');
+const gcImported = importGcode(sampleGcode, { bedWidth: 600, bedHeight: 600, sMax: 1000, fileName: 'test_gc' });
+assert.equal(gcImported.objects.length, 2, 'Should separate 2 distinct (speed, power) G-code operations into 2 layers');
+assert.equal(gcImported.layerHints[0].speed, 900);
+assert.equal(gcImported.layerHints[0].maxPower, 80);
+assert.equal(gcImported.layerHints[1].speed, 4000);
+assert.equal(gcImported.layerHints[1].maxPower, 20);
+const gcParsed = parseGcodeToSegments(sampleGcode, 1000, 8000);
+assert.ok(gcParsed.segments.filter(s => !s.rapid).length > 30, 'G2 full circle arc should tessellate cleanly for Simulator');
+
+console.log('13. Verificare fisiere HTML, CSS & Launcher...');
 assert.ok(fs.existsSync(path.join(root, 'index.html')));
 assert.ok(fs.existsSync(path.join(root, 'styles.css')));
 assert.ok(fs.existsSync(path.join(root, 'server.js')));

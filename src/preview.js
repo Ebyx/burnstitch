@@ -1,17 +1,24 @@
 // Interactive G-code Toolpath Previewer & Animated Laser Simulator
+import { tessellateGcodeArc } from './importers.js';
 
 /**
  * Parses GRBL G-code text into drawable move segments { x0, y0, x1, y1, rapid, powerNorm, distMm, cumDist }.
+ * Supports G0, G1, G2/G3 arcs, G20/G21 units, G90/G91 modes, and time estimation.
  */
-export function parseGcodeToSegments(gcodeText, sMax = 1000) {
+export function parseGcodeToSegments(gcodeText, sMax = 1000, travelSpeed = 8000) {
   const lines = String(gcodeText || '').split(/\r?\n/);
   const segments = [];
   let x = 0, y = 0;
   let relative = false;
+  let unitScale = 1.0;
   let laserModeOn = false;
   let sVal = 0;
-  let motionMode = 0; // 0 = G0, 1 = G1
+  let feed = 1000;
+  let motionMode = 0; // 0 = G0, 1 = G1, 2 = G2, 3 = G3
   let cumDist = 0;
+  let cutDistMm = 0;
+  let travelDistMm = 0;
+  let estimatedSec = 0;
   let minX = 0, maxX = 0, minY = 0, maxY = 0;
   let hasBounds = false;
 
@@ -28,40 +35,71 @@ export function parseGcodeToSegments(gcodeText, sMax = 1000) {
     }
   };
 
+  const pushSeg = (ax, ay, bx, by, isBurn, powerNorm) => {
+    const d = Math.hypot(bx - ax, by - ay);
+    if (d <= 1e-4) return;
+    cumDist += d;
+    if (isBurn) {
+      cutDistMm += d;
+      estimatedSec += (d / Math.max(10, feed)) * 60 + 0.004;
+    } else {
+      travelDistMm += d;
+      estimatedSec += (d / Math.max(100, travelSpeed)) * 60 + 0.01;
+    }
+    segments.push({ x0: ax, y0: ay, x1: bx, y1: by, rapid: !isBurn, powerNorm, distMm: d, cumDist });
+    updateBounds(ax, ay);
+    updateBounds(bx, by);
+  };
+
   for (const raw of lines) {
     const line = raw.replace(/;.*$/, '').replace(/\(.*?\)/g, '').trim().toUpperCase();
     if (!line) continue;
 
+    if (/\bG20\b/.test(line)) unitScale = 25.4;
+    if (/\bG21\b/.test(line)) unitScale = 1.0;
     if (/\bG91\b/.test(line)) relative = true;
     if (/\bG90\b/.test(line)) relative = false;
-    if (/\bM3\b|\bM4\b/.test(line)) laserModeOn = true;
-    if (/\bM5\b/.test(line)) { laserModeOn = false; sVal = 0; }
+    if (/\bM3\b|\bM03\b|\bM4\b|\bM04\b/.test(line)) laserModeOn = true;
+    if (/\bM5\b|\bM05\b/.test(line)) { laserModeOn = false; sVal = 0; }
 
     if (/\bG0\b|\bG00\b/.test(line)) motionMode = 0;
     else if (/\bG1\b|\bG01\b/.test(line)) motionMode = 1;
+    else if (/\bG2\b|\bG02\b/.test(line)) motionMode = 2;
+    else if (/\bG3\b|\bG03\b/.test(line)) motionMode = 3;
+
+    const fMatch = line.match(/F([+-]?\d*\.?\d+)/);
+    if (fMatch) feed = Math.max(10, parseFloat(fMatch[1]) * unitScale);
 
     const sMatch = line.match(/S([+-]?\d*\.?\d+)/);
     if (sMatch) sVal = parseFloat(sMatch[1]);
 
     const xMatch = line.match(/X([+-]?\d*\.?\d+)/);
     const yMatch = line.match(/Y([+-]?\d*\.?\d+)/);
+    const iMatch = line.match(/I([+-]?\d*\.?\d+)/);
+    const jMatch = line.match(/J([+-]?\d*\.?\d+)/);
 
-    if (xMatch || yMatch) {
-      const nx = xMatch ? (relative ? x + parseFloat(xMatch[1]) : parseFloat(xMatch[1])) : x;
-      const ny = yMatch ? (relative ? y + parseFloat(yMatch[1]) : parseFloat(yMatch[1])) : y;
-      const d = Math.hypot(nx - x, ny - y);
-      if (d > 1e-4) {
-        const isBurn = motionMode === 1 && laserModeOn && sVal > 0;
-        cumDist += d;
-        segments.push({
-          x0: x, y0: y, x1: nx, y1: ny,
-          rapid: !isBurn,
-          powerNorm: isBurn ? Math.min(1, sVal / Math.max(1, sMax)) : 0,
-          distMm: d,
-          cumDist,
-        });
-        updateBounds(x, y);
-        updateBounds(nx, ny);
+    if (xMatch || yMatch || ((motionMode === 2 || motionMode === 3) && (iMatch || jMatch))) {
+      const dxVal = xMatch ? parseFloat(xMatch[1]) * unitScale : 0;
+      const dyVal = yMatch ? parseFloat(yMatch[1]) * unitScale : 0;
+      const nx = xMatch ? (relative ? x + dxVal : dxVal) : x;
+      const ny = yMatch ? (relative ? y + dyVal : dyVal) : y;
+      const isBurn = motionMode >= 1 && laserModeOn && sVal > 0;
+      const powerNorm = isBurn ? Math.min(1, sVal / Math.max(1, sMax)) : 0;
+
+      if (motionMode === 2 || motionMode === 3) {
+        const arcPts = tessellateGcodeArc(
+          x, y, nx, ny,
+          iMatch ? parseFloat(iMatch[1]) * unitScale : 0,
+          jMatch ? parseFloat(jMatch[1]) * unitScale : 0,
+          motionMode === 2
+        );
+        let px = x, py = y;
+        for (const ap of arcPts) {
+          pushSeg(px, py, ap.x, ap.y, isBurn, powerNorm);
+          px = ap.x; py = ap.y;
+        }
+      } else {
+        pushSeg(x, y, nx, ny, isBurn, powerNorm);
       }
       x = nx;
       y = ny;
@@ -71,6 +109,10 @@ export function parseGcodeToSegments(gcodeText, sMax = 1000) {
   return {
     segments,
     totalDist: cumDist,
+    cutDistMm,
+    travelDistMm,
+    estimatedSec,
+    lineCount: lines.filter(l => l.trim() && !l.trim().startsWith(';')).length,
     bounds: hasBounds ? { minX, maxX, minY, maxY, width: maxX - minX, height: maxY - minY } : { minX: 0, maxX: 100, minY: 0, maxY: 100, width: 100, height: 100 },
   };
 }

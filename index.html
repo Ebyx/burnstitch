@@ -20,7 +20,7 @@
         <button id="btn-open" class="tb-btn icon-only" title="Deschide Proiect (.lburn)">📂</button>
         <button id="btn-save" class="tb-btn icon-only" title="Salveaza Proiect (.lburn)">💾</button>
         <span class="sep"></span>
-        <button id="btn-import" class="tb-btn accent" title="Importa SVG, DXF, PNG, JPG">📥 Import</button>
+        <button id="btn-import" class="tb-btn accent" title="Importa SVG, DXF, G-code (.nc/.gcode), PNG, JPG">📥 Import</button>
         <button id="btn-export-gcode" class="tb-btn" title="Exporta fisier G-code (.nc)">⚡ G-code</button>
         <button id="btn-preview" class="tb-btn primary" title="Previzualizare traseu & simulator laser">▶ Simulare</button>
       </div>
@@ -136,7 +136,7 @@
         <div class="canvas-wrap" id="canvas-wrap">
           <canvas id="cad-canvas"></canvas>
           <div id="drop-overlay" class="drop-overlay hidden">
-            <div class="drop-box">Trage aici fisiere SVG, DXF, PNG, JPG sau proiecte .lburn</div>
+            <div class="drop-box">Trage aici fisiere SVG, DXF, G-code (.nc/.gcode), PNG, JPG sau .lburn</div>
           </div>
           <div class="canvas-hint" id="canvas-hint">Roata: Zoom | Click dreapta / Space: Pan | Tab: Ascunde panoul dreapta</div>
 
@@ -344,6 +344,23 @@
               <button id="btn-frame-hull" class="btn" title="Incadrare contur elastic (Convex Hull)">⬠ Frame (Contur)</button>
             </div>
 
+            <div class="ext-gcode-bar">
+              <button id="btn-run-gcode-file" class="btn full" title="Incarca un fisier .nc / .gcode extern pentru simulare sau trimitere directa la laser">📄 Incarca / Ruleaza G-code (.nc / .gcode)</button>
+              <div id="ext-gcode-box" class="ext-gcode-box hidden">
+                <div class="ext-gcode-head">
+                  <strong id="ext-gcode-name">fisier.nc</strong>
+                  <button id="btn-ext-gcode-close" class="mini-btn" title="Inchide fisierul G-code extern">✕</button>
+                </div>
+                <div id="ext-gcode-meta" class="ext-gcode-meta"></div>
+                <div class="ext-gcode-actions">
+                  <button id="btn-ext-preview" class="mini-btn active">▶ Simuleaza</button>
+                  <button id="btn-ext-frame" class="mini-btn">⛶ Frame</button>
+                  <button id="btn-ext-send" class="mini-btn success-mini">⚡ Trimite USB</button>
+                  <button id="btn-ext-to-canvas" class="mini-btn" title="Importa ca vectori editabili pe masa">✎ Pe masa</button>
+                </div>
+              </div>
+            </div>
+
             <div class="progress-wrap">
               <div class="progress-bar"><div id="job-progress-fill" style="width:0%"></div></div>
               <div class="progress-meta">
@@ -465,8 +482,9 @@
   </div>
 
   <!-- HIDDEN FILE INPUTS -->
-  <input type="file" id="file-import" accept=".svg,.dxf,.png,.jpg,.jpeg,.bmp,.webp" multiple hidden />
+  <input type="file" id="file-import" accept=".svg,.dxf,.nc,.gcode,.gc,.tap,.png,.jpg,.jpeg,.bmp,.webp" multiple hidden />
   <input type="file" id="file-open-project" accept=".lburn,.json" hidden />
+  <input type="file" id="file-run-gcode" accept=".nc,.gcode,.gc,.tap,.txt" hidden />
 
   <!-- MODAL: TOOLPATH PREVIEW & SIMULATOR -->
   <div id="modal-preview" class="modal hidden">
@@ -651,6 +669,27 @@
         <button id="btn-cam-cal-reset" class="btn">Reseteaza Colturi</button>
         <button class="btn" data-close="modal-camera-cal">Anuleaza</button>
         <button id="btn-cam-cal-save" class="btn primary">Salveaza & Aplica Calibrarea</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: G-CODE IMPORT MODE CHOICE -->
+  <div id="modal-gcode-import" class="modal hidden">
+    <div class="modal-card small">
+      <div class="modal-head">
+        <h3>📄 Fisier G-code detectat</h3>
+        <button class="close-modal" data-close="modal-gcode-import">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div id="gcode-import-info" style="font-size:12px;color:var(--text);"></div>
+        <button id="btn-gc-mode-direct" class="btn primary full" style="text-align:left;padding:10px;">
+          ▶ Rulare Directa & Simulare (Recomandat)<br/>
+          <small style="font-weight:400;opacity:0.85;">Pastreaza exact puterile, vitezele si trecerile originale din fisier.</small>
+        </button>
+        <button id="btn-gc-mode-vector" class="btn full" style="text-align:left;padding:10px;">
+          ✎ Importa pe Masa (Vectori Editabili)<br/>
+          <small style="font-weight:400;color:var(--text-dim);">Transforma traseele G1/G2/G3 in forme editabile pe straturi.</small>
+        </button>
       </div>
     </div>
   </div>

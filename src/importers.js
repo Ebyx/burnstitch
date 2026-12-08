@@ -985,3 +985,185 @@ export function processRasterImage(obj, layer, { maxDim = 2200 } = {}) {
 
   return { widthPx, heightPx, pixelSizeMm, burn };
 }
+
+// ---------- G-code Importer (.nc, .gcode, .gc, .tap) with G0/G1/G2/G3, G20/G21, G90/G91 ----------
+export function tessellateGcodeArc(x0, y0, x1, y1, iOff, jOff, clockwise) {
+  const cx = x0 + (iOff || 0);
+  const cy = y0 + (jOff || 0);
+  const r = Math.hypot(x0 - cx, y0 - cy);
+  if (r < 1e-5) return [{ x: x1, y: y1 }];
+
+  const a0 = Math.atan2(y0 - cy, x0 - cx);
+  let a1 = Math.atan2(y1 - cy, x1 - cx);
+  let dTheta = a1 - a0;
+
+  // Full circle when start == end
+  if (Math.hypot(x1 - x0, y1 - y0) < 1e-4) {
+    dTheta = clockwise ? -Math.PI * 2 : Math.PI * 2;
+  } else if (clockwise) {
+    while (dTheta >= 0) dTheta -= Math.PI * 2;
+  } else {
+    while (dTheta <= 0) dTheta += Math.PI * 2;
+  }
+
+  const steps = Math.max(6, Math.min(180, Math.ceil((Math.abs(dTheta) / (Math.PI * 2)) * 64)));
+  const pts = [];
+  for (let k = 1; k <= steps; k++) {
+    const a = a0 + (dTheta * k) / steps;
+    pts.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+  }
+  return pts;
+}
+
+/**
+ * Parses a GRBL/LightBurn/LaserGRBL G-code file into editable vector objects grouped by (speed, power).
+ */
+export function importGcode(gcodeText, { bedWidth = 600, bedHeight = 600, sMax = 1000, fileName = 'G-code' } = {}) {
+  const rawLines = String(gcodeText || '').split(/\r?\n/);
+  let x = 0, y = 0;
+  let relative = false;
+  let unitScale = 1.0; // G21 mm default, G20 inch = 25.4
+  let laserOn = false;
+  let sVal = 0;
+  let feed = 1000;
+  let motion = 0; // 0=G0, 1=G1, 2=G2, 3=G3
+
+  // Group subpaths by (speed, power) bucket so different operations become separate layers
+  const groups = new Map(); // key -> { feed, powerPct, subpaths: [] }
+  let curGroupKey = null;
+  let curPath = null;
+
+  const flushPath = () => {
+    if (curPath && curPath.points.length >= 2 && curGroupKey) {
+      const first = curPath.points[0];
+      const last = curPath.points[curPath.points.length - 1];
+      if (curPath.points.length >= 4 && Math.hypot(last.x - first.x, last.y - first.y) < 0.05) {
+        curPath.points.pop();
+        curPath.closed = true;
+      }
+      groups.get(curGroupKey).subpaths.push(curPath);
+    }
+    curPath = null;
+  };
+
+  for (const raw of rawLines) {
+    const line = raw.replace(/;.*$/, '').replace(/\(.*?\)/g, '').trim().toUpperCase();
+    if (!line) continue;
+
+    if (/\bG20\b/.test(line)) unitScale = 25.4;
+    if (/\bG21\b/.test(line)) unitScale = 1.0;
+    if (/\bG91\b/.test(line)) relative = true;
+    if (/\bG90\b/.test(line)) relative = false;
+    if (/\bM3\b|\bM03\b|\bM4\b|\bM04\b/.test(line)) laserOn = true;
+    if (/\bM5\b|\bM05\b/.test(line)) { laserOn = false; sVal = 0; flushPath(); }
+
+    if (/\bG0\b|\bG00\b/.test(line)) motion = 0;
+    else if (/\bG1\b|\bG01\b/.test(line)) motion = 1;
+    else if (/\bG2\b|\bG02\b/.test(line)) motion = 2;
+    else if (/\bG3\b|\bG03\b/.test(line)) motion = 3;
+
+    const fMatch = line.match(/F([+-]?\d*\.?\d+)/);
+    if (fMatch) feed = Math.max(10, parseFloat(fMatch[1]) * unitScale);
+
+    const sMatch = line.match(/S([+-]?\d*\.?\d+)/);
+    if (sMatch) sVal = parseFloat(sMatch[1]);
+
+    const xMatch = line.match(/X([+-]?\d*\.?\d+)/);
+    const yMatch = line.match(/Y([+-]?\d*\.?\d+)/);
+    const iMatch = line.match(/I([+-]?\d*\.?\d+)/);
+    const jMatch = line.match(/J([+-]?\d*\.?\d+)/);
+
+    if (xMatch || yMatch || ((motion === 2 || motion === 3) && (iMatch || jMatch))) {
+      const dxVal = xMatch ? parseFloat(xMatch[1]) * unitScale : 0;
+      const dyVal = yMatch ? parseFloat(yMatch[1]) * unitScale : 0;
+      const nx = xMatch ? (relative ? x + dxVal : dxVal) : x;
+      const ny = yMatch ? (relative ? y + dyVal : dyVal) : y;
+
+      const isBurn = motion >= 1 && laserOn && sVal > 0;
+      if (!isBurn) {
+        flushPath();
+      } else {
+        const powerPct = Math.max(1, Math.min(100, Math.round((sVal / Math.max(1, sMax)) * 100)));
+        const speedBucket = Math.round(feed / 50) * 50;
+        const pwrBucket = Math.round(powerPct / 5) * 5;
+        const gKey = `${speedBucket}_${pwrBucket}`;
+        if (!groups.has(gKey)) {
+          groups.set(gKey, { feed: Math.round(feed), powerPct, subpaths: [] });
+        }
+
+        if (curGroupKey !== gKey) {
+          flushPath();
+          curGroupKey = gKey;
+        }
+
+        const segPts = (motion === 2 || motion === 3)
+          ? tessellateGcodeArc(
+              x, y, nx, ny,
+              iMatch ? parseFloat(iMatch[1]) * unitScale : 0,
+              jMatch ? parseFloat(jMatch[1]) * unitScale : 0,
+              motion === 2
+            )
+          : [{ x: nx, y: ny }];
+
+        if (!curPath) {
+          curPath = { closed: false, points: [{ x, y }, ...segPts] };
+        } else {
+          const last = curPath.points[curPath.points.length - 1];
+          if (Math.hypot(last.x - x, last.y - y) > 0.05) {
+            flushPath();
+            curPath = { closed: false, points: [{ x, y }, ...segPts] };
+          } else {
+            curPath.points.push(...segPts);
+          }
+        }
+      }
+
+      x = nx;
+      y = ny;
+    }
+  }
+  flushPath();
+
+  // Compute global bounds; shift onto bed only if outside negative/bed area
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const g of groups.values()) {
+    for (const sp of g.subpaths) {
+      for (const p of sp.points) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+    }
+  }
+  if (!isFinite(minX)) return { objects: [], layerHints: [] };
+
+  let shiftX = 0, shiftY = 0;
+  if (minX < -0.5 || minY < -0.5 || maxX > bedWidth + 0.5 || maxY > bedHeight + 0.5) {
+    shiftX = (bedWidth - (maxX - minX)) / 2 - minX;
+    shiftY = (bedHeight - (maxY - minY)) / 2 - minY;
+  }
+
+  const objects = [];
+  const layerHints = [];
+  let idx = 0;
+  for (const g of groups.values()) {
+    if (!g.subpaths.length) continue;
+    const layerId = LAYER_PALETTE[idx % 14].id;
+    idx++;
+    const shifted = g.subpaths.map(sp => ({
+      closed: sp.closed,
+      points: sp.points.map(p => ({ x: p.x + shiftX, y: p.y + shiftY })),
+    }));
+    const obj = createPathObjectFromWorldSubpaths(shifted, {
+      name: `${fileName} (${g.feed}mm/m, ${g.powerPct}%)`,
+      layerId,
+    });
+    if (obj) {
+      objects.push(obj);
+      layerHints.push({ layerId, speed: g.feed, maxPower: g.powerPct });
+    }
+  }
+
+  return { objects, layerHints };
+}

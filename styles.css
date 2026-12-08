@@ -448,3 +448,16 @@ html, body { height: 100%; overflow: hidden; background: var(--bg-0); color: var
 }
 .pc-status { font-family: var(--font-mono); font-size: 11px; color: var(--yellow); margin-left: auto; }
 
+/* EXTERNAL G-CODE RUNNER */
+.ext-gcode-bar { display: flex; flex-direction: column; gap: 6px; }
+.ext-gcode-box {
+  background: rgba(56, 189, 248, 0.08); border: 1px solid var(--accent);
+  border-radius: 5px; padding: 7px; display: flex; flex-direction: column; gap: 5px;
+}
+.ext-gcode-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ext-gcode-head strong { color: var(--accent); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ext-gcode-meta { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); }
+.ext-gcode-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.success-mini { background: #15803d !important; border-color: var(--green) !important; color: #fff !important; font-weight: 600; }
+
+
