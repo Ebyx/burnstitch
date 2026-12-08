@@ -17,6 +17,7 @@ import { buildPatternTiles, makeRegistrationMark, computePrintCutAlignment } fro
 import { CameraManager } from './camera.js';
 import { getLang, setLang, t, getLayerDisplayName, getMaterialDisplay } from './i18n.js';
 import { ELNA_830L_HOOPS, generateEmbroideryPlan, encodeJEF, encodeDST, decodeJEF } from './embroidery.js';
+import { runQualityAdvisor, computeIdealTextEmbroideryParams } from './advisor.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -450,6 +451,12 @@ function applyLanguage() {
   renderMaterialsList();
   updateLaserStatusUI();
   setAppMode(store.state.appMode, false);
+  if ($('lbl-emb-autoadapt')) {
+    $('lbl-emb-autoadapt').textContent = getLang() === 'en'
+      ? '✨ Auto-adapt stitches when resizing text'
+      : '✨ Auto-adapteaza cusaturile la redimensionare text';
+  }
+  renderQualityAdvisor();
 }
 
 document.querySelectorAll('.tool-btn').forEach(btn => {
@@ -776,9 +783,75 @@ function applyFontStudioToSelected() {
   });
   o.w = built.width;
   o.h = built.height;
+
+  // Smart Auto-Adapt: dynamically adjust stitch length, satin width, density & underlay when text size changes!
+  if (store.state.appMode === 'embroidery' && $('chk-emb-autoadapt')?.checked) {
+    const layer = store.state.layers[o.layerId];
+    if (layer && !layer.isTool) {
+      if (!layer.emb) layer.emb = {};
+      const ideal = computeIdealTextEmbroideryParams(o.h, o.fontId);
+      Object.assign(layer.emb, ideal);
+      renderLayersPanel();
+    }
+  }
+
   updatePropertiesBar();
   updateEmbroideryStatsUI();
+  renderQualityAdvisor();
   cad.render();
+}
+
+// ---------- Smart Quality Advisor UI ----------
+function renderQualityAdvisor() {
+  const dock = $('advisor-dock');
+  const list = $('advisor-list');
+  const summary = $('advisor-summary');
+  if (!dock || !list || !summary) return;
+
+  const issues = runQualityAdvisor(store.state);
+  const isEn = getLang() === 'en';
+  const errCount = issues.filter(i => i.severity === 'error').length;
+
+  dock.classList.remove('ok', 'has-warn', 'has-err');
+  list.innerHTML = '';
+
+  if (!issues.length) {
+    dock.classList.add('ok');
+    summary.textContent = isEn ? '✓ Optimal parameters (0 warnings)' : '✓ Parametri optimi (0 atentionari)';
+    return;
+  }
+
+  dock.classList.add(errCount > 0 ? 'has-err' : 'has-warn');
+  summary.textContent = isEn
+    ? `⚠ Smart Advisor: ${issues.length} suggestion(s)`
+    : `⚠ Asistent Calitate: ${issues.length} atentionare/sugestie`;
+
+  for (const item of issues) {
+    const card = document.createElement('div');
+    card.className = `adv-card ${item.severity}`;
+    const icon = item.severity === 'error' ? '🔴' : item.severity === 'warn' ? '🟡' : '🔵';
+    card.innerHTML = `
+      <div class="adv-top">
+        <span class="adv-title">${icon} ${item.title}</span>
+        ${item.applyFix ? `<button type="button" class="adv-fix-btn">✨ ${item.fixLabel || (isEn ? 'Apply' : 'Aplica')}</button>` : ''}
+      </div>
+      <div class="adv-detail">${item.detail}</div>
+    `;
+    if (item.applyFix) {
+      card.querySelector('.adv-fix-btn').addEventListener('click', () => {
+        item.applyFix(store);
+        store.notify('layers');
+        renderHoopCards();
+        renderFontGallery();
+        syncFontStudioFromSelection();
+        updateEmbroideryStatsUI();
+        renderQualityAdvisor();
+        cad.render();
+        showToast(isEn ? `Applied: ${item.fixLabel}` : `Aplicat: ${item.fixLabel}`);
+      });
+    }
+    list.appendChild(card);
+  }
 }
 
 function renderHoopCards() {
@@ -859,6 +932,7 @@ function setAppMode(mode, fit = true) {
   renderPalette();
   renderLayersPanel();
   updateEmbroideryStatsUI();
+  renderQualityAdvisor();
   if (fit) cad.fitBed();
   else cad.render();
 }
@@ -1081,6 +1155,13 @@ function bindEmbroideryControls() {
       showToast(`Eroare incarcare font: ${err.message}`, 4000);
     }
   });
+
+  $('btn-advisor-toggle').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const collapsed = $('advisor-dock').classList.toggle('collapsed');
+    $('btn-advisor-toggle').textContent = collapsed ? '▸' : '▾';
+  });
+  $('advisor-head').addEventListener('click', () => $('btn-advisor-toggle').click());
 
   renderHoopCards();
   renderFontGallery();
@@ -2692,7 +2773,22 @@ store.subscribe((state, event) => {
   renderLayersPanel();
   updatePropertiesBar();
   syncFontStudioFromSelection();
-  if (state.appMode === 'embroidery') updateEmbroideryStatsUI();
+  if (state.appMode === 'embroidery') {
+    // If user resized a text object directly on canvas with Auto-Adapt ON, update stitch params smoothly!
+    if (event === 'transform' && $('chk-emb-autoadapt')?.checked) {
+      const sel = store.getSelectedObjects();
+      if (sel.length === 1 && sel[0].type === 'text') {
+        const layer = state.layers[sel[0].layerId];
+        if (layer && !layer.isTool) {
+          if (!layer.emb) layer.emb = {};
+          Object.assign(layer.emb, computeIdealTextEmbroideryParams(sel[0].h, sel[0].fontId));
+          renderLayersPanel();
+        }
+      }
+    }
+    updateEmbroideryStatsUI();
+  }
+  renderQualityAdvisor();
   if (event === 'tool') setTool(state.editor.tool);
   cad.render();
 });

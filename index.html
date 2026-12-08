@@ -382,6 +382,11 @@
                 <button type="button" class="st-card" data-stype="tatami"><span>▦</span><small>Tatami</small></button>
                 <button type="button" class="st-card" data-stype="applique"><span>⬚</span><small>Appliqué</small></button>
               </div>
+
+              <label class="chk-row fs-autoadapt">
+                <input type="checkbox" id="chk-emb-autoadapt" checked />
+                <span id="lbl-emb-autoadapt">✨ Auto-adapteaza cusaturile la redimensionare text</span>
+              </label>
             </div>
           </div>
 
@@ -616,6 +621,15 @@
             </form>
           </div>
         </section>
+
+        <!-- SMART QUALITY ADVISOR DOCK (Real-time Warnings & 1-Click Auto-Fix Suggestions) -->
+        <div class="advisor-dock" id="advisor-dock">
+          <div class="advisor-head" id="advisor-head">
+            <span id="advisor-summary">✓ Parametri optimi</span>
+            <button id="btn-advisor-toggle" class="mini-btn" title="Restrange / Extinde sugestiile">▾</button>
+          </div>
+          <div class="advisor-list" id="advisor-list"></div>
+        </div>
       </aside>
     </div>
   </div>

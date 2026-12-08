@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createInitialState, MATERIAL_PRESETS, store } from '../src/state.js';
 import { setLang, t, getMaterialDisplay } from '../src/i18n.js';
 import { ELNA_830L_HOOPS, generateEmbroideryPlan, encodeJEF, decodeJEF, encodeDST } from '../src/embroidery.js';
+import { runQualityAdvisor, computeIdealTextEmbroideryParams } from '../src/advisor.js';
 import { buildVectorText, buildRichVectorText, getAllFonts } from '../src/font.js';
 import {
   getWorldPolylines,
@@ -320,7 +321,51 @@ const curvedTxt = buildRichVectorText('ATELIER', { fontId: 'hershey', fontSize: 
 assert.ok(curvedTxt.subpaths.length === flatTxt.subpaths.length, 'Arc warping must preserve all strokes');
 assert.ok(curvedTxt.height > flatTxt.height * 1.15, `Curved 60° arc text should be taller than flat (${curvedTxt.height} vs ${flatTxt.height})`);
 
-console.log('18. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
+console.log('18. Verificare Asistent Inteligent Calitate (Broderie + Laser + Auto-Adapt text)...');
+// Micro-text auto-adapt (<7mm -> running stitch, no underlay)
+const microIdeal = computeIdealTextEmbroideryParams(5.5, 'script');
+assert.equal(microIdeal.stitchType, 'running');
+assert.equal(microIdeal.underlay, false);
+// Medium text (20mm -> satin with proportional width & underlay)
+const medIdeal = computeIdealTextEmbroideryParams(20, 'script');
+assert.equal(medIdeal.stitchType, 'satin');
+assert.equal(medIdeal.underlay, true);
+// Very large text (50mm -> tatami to avoid snagging loops)
+const bigIdeal = computeIdealTextEmbroideryParams(50, 'block');
+assert.equal(bigIdeal.stitchType, 'tatami');
+
+// Advisor catches micro-text on satin, wide satin (>7.5mm), too-dense (<0.32mm), non-RO font with diacritics, and hoop overflow
+const advState = createInitialState();
+advState.appMode = 'embroidery';
+advState.embroidery.hoopId = 'SQ20b';
+advState.layers.C02.emb = { stitchType: 'satin', stitchLength: 2.5, density: 0.25, satinWidth: 9.0, angle: 0, pullComp: 0.25, underlay: true };
+advState.objects.push({
+  id: 'txt_bad', type: 'text', layerId: 'C02', text: 'Țesătură', fontId: 'bungee',
+  fontSize: 5, cx: 300, cy: 300, w: 22, h: 5.2, rotation: 0,
+});
+const embIssues = runQualityAdvisor(advState);
+assert.ok(embIssues.some(i => i.id.startsWith('micro-text-')), 'Should warn on micro-text with Satin');
+assert.ok(embIssues.some(i => i.id.startsWith('ro-font-')), 'Should warn on Romanian diacritics with non-RO font');
+assert.ok(embIssues.some(i => i.id.startsWith('satin-wide-')), 'Should warn on Satin width > 7.5mm');
+assert.ok(embIssues.some(i => i.id.startsWith('dens-tight-')), 'Should warn on density < 0.32mm');
+
+// Laser advisor catches Cut-before-Engrave order
+const laserAdvState = createInitialState();
+laserAdvState.appMode = 'laser';
+laserAdvState.layers.C02.order = 0; // Heavy Cut first (bad!)
+laserAdvState.layers.C02.mode = 'line';
+laserAdvState.layers.C02.maxPower = 90;
+laserAdvState.layers.C02.speed = 600;
+laserAdvState.layers.C03.order = 1; // Fill second (bad!)
+laserAdvState.layers.C03.mode = 'fill';
+laserAdvState.objects.push(
+  { id: 'lo1', type: 'rect', layerId: 'C02', cx: 300, cy: 300, w: 80, h: 60 },
+  { id: 'lo2', type: 'ellipse', layerId: 'C03', cx: 300, cy: 300, w: 20, h: 20 },
+);
+const laserIssues = runQualityAdvisor(laserAdvState);
+assert.ok(laserIssues.some(i => i.id === 'laser-order'), 'Should warn when Cut runs before Fill/Engrave');
+
+console.log('19. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const openDivs = (html.match(/<div\b/gi) || []).length;
 const closeDivs = (html.match(/<\/div>/gi) || []).length;
