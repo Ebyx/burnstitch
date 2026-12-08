@@ -787,11 +787,29 @@ function normAngleDiff(a1, a2) {
 }
 
 /**
- * Finds the nearest snap target (vertex, edge midpoint, or object center) within snapRadiusMm.
+ * Projects point (px, py) onto segment (ax,ay)-(bx,by), returning { x, y, dist }.
+ */
+export function closestPointOnSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 1e-12) return { x: ax, y: ay, dist: Math.hypot(px - ax, py - ay) };
+  let t = ((px - ax) * dx + (py - ay) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  const x = ax + t * dx;
+  const y = ay + t * dy;
+  return { x, y, dist: Math.hypot(px - x, py - y) };
+}
+
+/**
+ * Finds the nearest snap target (vertex, midpoint, center, or nearest point on any edge) within snapRadiusMm.
+ * Priority: exact vertex > midpoint > center > nearest point on edge.
  */
 export function findNearestSnapPoint(wx, wy, objects, layers, snapRadiusMm = 4.0) {
-  let best = null;
-  let bestD = snapRadiusMm;
+  let bestPoint = null;
+  let bestPointD = snapRadiusMm;
+  let bestEdge = null;
+  let bestEdgeD = snapRadiusMm;
 
   for (const obj of objects) {
     const l = layers[obj.layerId];
@@ -799,9 +817,9 @@ export function findNearestSnapPoint(wx, wy, objects, layers, snapRadiusMm = 4.0
 
     // Object center snap
     const dc = Math.hypot(wx - obj.cx, wy - obj.cy);
-    if (dc < bestD) {
-      bestD = dc;
-      best = { x: obj.cx, y: obj.cy, kind: 'center' };
+    if (dc < bestPointD) {
+      bestPointD = dc;
+      bestPoint = { x: obj.cx, y: obj.cy, kind: 'center' };
     }
 
     const polys = getWorldPolylines(obj);
@@ -810,21 +828,85 @@ export function findNearestSnapPoint(wx, wy, objects, layers, snapRadiusMm = 4.0
       if (!pts || pts.length < 2) continue;
       for (let i = 0; i < pts.length; i++) {
         const dv = Math.hypot(wx - pts[i].x, wy - pts[i].y);
-        if (dv <= bestD) {
-          // Slight priority for exact vertices over centers
-          bestD = dv - 1e-4;
-          best = { x: pts[i].x, y: pts[i].y, kind: 'vertex' };
+        if (dv <= bestPointD) {
+          bestPointD = dv - 1e-4;
+          bestPoint = { x: pts[i].x, y: pts[i].y, kind: 'vertex' };
         }
       }
       const count = sp.closed ? pts.length : pts.length - 1;
       for (let i = 0; i < count; i++) {
         const a = pts[i], b = pts[(i + 1) % pts.length];
-        if (dist(a, b) < 1.5) continue;
-        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-        const dm = Math.hypot(wx - mx, wy - my);
-        if (dm < bestD) {
-          bestD = dm;
-          best = { x: mx, y: my, kind: 'midpoint' };
+        const segL = dist(a, b);
+        if (segL >= 1.5) {
+          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+          const dm = Math.hypot(wx - mx, wy - my);
+          if (dm < bestPointD) {
+            bestPointD = dm;
+            bestPoint = { x: mx, y: my, kind: 'midpoint' };
+          }
+        }
+        // Nearest point along the edge itself (so parallel sides always snap cleanly!)
+        const cp = closestPointOnSegment(wx, wy, a.x, a.y, b.x, b.y);
+        if (cp.dist < bestEdgeD) {
+          bestEdgeD = cp.dist;
+          bestEdge = { x: cp.x, y: cp.y, kind: 'edge' };
+        }
+      }
+    }
+  }
+  return bestPoint || bestEdge;
+}
+
+/**
+ * Finds exact snap point along a Shift-constrained ray starting at (x0, y0) with direction angleRad.
+ * Intersects the ray with every visible edge AND projects nearby vertices onto the ray,
+ * so measuring horizontally/vertically between parallel edges snaps with 0.00mm precision!
+ */
+export function findSnapAlongRay(x0, y0, angleRad, wx, wy, objects, layers, snapRadiusMm = 5.0) {
+  const ux = Math.cos(angleRad);
+  const uy = Math.sin(angleRad);
+  const approxT = (wx - x0) * ux + (wy - y0) * uy;
+
+  let best = null;
+  let bestErr = snapRadiusMm;
+
+  for (const obj of objects) {
+    const l = layers[obj.layerId];
+    if (!l || !l.show) continue;
+
+    const polys = getWorldPolylines(obj);
+    for (const sp of polys) {
+      const pts = sp.points;
+      if (!pts || pts.length < 2) continue;
+
+      // 1. Exact ray vs segment intersection (e.g. horizontal ray hitting opposite vertical wall!)
+      const count = sp.closed ? pts.length : pts.length - 1;
+      for (let i = 0; i < count; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        const sx = b.x - a.x, sy = b.y - a.y;
+        const denom = ux * sy - uy * sx;
+        if (Math.abs(denom) < 1e-8) continue;
+        const qx = a.x - x0, qy = a.y - y0;
+        const t = (qx * sy - qy * sx) / denom;
+        const s = (qx * uy - qy * ux) / denom;
+        if (s >= -1e-4 && s <= 1 + 1e-4) {
+          const err = Math.abs(t - approxT);
+          if (err < bestErr) {
+            bestErr = err;
+            best = { x: x0 + t * ux, y: y0 + t * uy, kind: 'edge' };
+          }
+        }
+      }
+
+      // 2. Nearby vertex projected onto the constrained ray
+      for (let i = 0; i < pts.length; i++) {
+        const v = pts[i];
+        if (Math.hypot(v.x - wx, v.y - wy) > snapRadiusMm * 2.2) continue;
+        const t = (v.x - x0) * ux + (v.y - y0) * uy;
+        const err = Math.abs(t - approxT);
+        if (err <= bestErr) {
+          bestErr = err - 1e-4;
+          best = { x: x0 + t * ux, y: y0 + t * uy, kind: 'vertex' };
         }
       }
     }

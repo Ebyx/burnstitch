@@ -18,6 +18,7 @@ import {
   smoothPolylineChaikin,
   testMarqueeSelection,
   findNearestSnapPoint,
+  findSnapAlongRay,
   inspectGeometryAtPoint,
 } from '../src/geometry.js';
 import { importDXF, importGcode, importLightBurn } from '../src/importers.js';
@@ -263,9 +264,15 @@ const arcHit = inspectGeometryAtPoint(157.07, 137.07, [rrObj], state.layers, 3);
 assert.ok(arcHit && arcHit.kind === 'arc', 'Rounded corner should be detected as arc');
 assert.ok(Math.abs(arcHit.radiusMm - 10) < 0.15, `Expected R=10mm corner radius, got ${arcHit.radiusMm}`);
 assert.ok(arcHit.perimeterMm > 380 && arcHit.perimeterMm < 385, `Expected ~382.8mm perimeter, got ${arcHit.perimeterMm}`);
-// Vertex/center snap check
+// Vertex/center/edge snap & Shift ray-intersection snap between parallel vertical sides of a rectangle
 const snapCenter = findNearestSnapPoint(101, 100.5, [rrObj], state.layers, 4);
 assert.ok(snapCenter && snapCenter.kind === 'center' && snapCenter.x === 100 && snapCenter.y === 100);
+// Left edge of rrObj is at x = 40, right parallel edge is at x = 160 (y in [70..130])
+const snapLeftEdge = findNearestSnapPoint(41.2, 112, [rrObj], state.layers, 4);
+assert.ok(snapLeftEdge && snapLeftEdge.kind === 'edge' && Math.abs(snapLeftEdge.x - 40) < 0.01);
+// Shift-locked horizontal ray (angle=0) from (40, 112) toward cursor near (158.5, 118) must snap EXACTLY to (160, 112)!
+const snapOppositeEdge = findSnapAlongRay(40, 112, 0, 158.5, 118, [rrObj], state.layers, 5);
+assert.ok(snapOppositeEdge && Math.abs(snapOppositeEdge.x - 160) < 0.01 && Math.abs(snapOppositeEdge.y - 112) < 0.01);
 
 console.log('16. Verificare fisiere HTML, CSS & Launcher...');
 assert.ok(fs.existsSync(path.join(root, 'index.html')));

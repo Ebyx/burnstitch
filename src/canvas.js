@@ -12,6 +12,7 @@ import {
   transformWorldToLocal,
   transformLocalToWorld,
   findNearestSnapPoint,
+  findSnapAlongRay,
   inspectGeometryAtPoint,
 } from './geometry.js';
 import { getLang } from './i18n.js';
@@ -54,6 +55,9 @@ export class CadCanvas {
     this.hoverInspect = null;    // CAD edge/arc inspection result on hover
     this.pinnedInspect = null;   // Locked inspection result after click
     this.shiftPressed = false;
+    this.lastMouseScreen = null;
+    this.lastMouseMods = { shiftKey: false, altKey: false };
+    this._autoPanRaf = null;
 
     // Node Editor state
     this.selectedNode = null; // { objId, spIdx, ptIdx }
@@ -284,13 +288,174 @@ export class CadCanvas {
     const dx = x1 - x0;
     const dy = y1 - y0;
     const len = Math.hypot(dx, dy);
-    if (len < 1e-4) return { x: x1, y: y1 };
+    if (len < 1e-4) return { x: x1, y: y1, angleRad: 0 };
     const stepRad = (stepDeg * Math.PI) / 180;
     const snappedAngle = Math.round(Math.atan2(dy, dx) / stepRad) * stepRad;
     return {
       x: x0 + Math.cos(snappedAngle) * len,
       y: y0 + Math.sin(snappedAngle) * len,
+      angleRad: snappedAngle,
     };
+  }
+
+  /**
+   * Resolves a snapped target point from (x0, y0) toward wRaw.
+   * When Shift is held, locks to 15° increments AND intersects the locked ray with
+   * opposite edges/vertices so parallel-edge measurements snap with 0.00mm accuracy!
+   */
+  _resolveSnappedEndpoint(x0, y0, wRaw, { shift = false, alt = false } = {}) {
+    const snapRad = 12 / this.zoom;
+    if (shift) {
+      const constrained = this._constrainAngle(x0, y0, wRaw.x, wRaw.y, 15);
+      if (!alt) {
+        const raySnap = findSnapAlongRay(
+          x0, y0, constrained.angleRad, wRaw.x, wRaw.y,
+          store.state.objects, store.state.layers, snapRad
+        );
+        if (raySnap) {
+          return { x: raySnap.x, y: raySnap.y, snap: raySnap, shiftLocked: true };
+        }
+      }
+      return { x: constrained.x, y: constrained.y, snap: null, shiftLocked: true };
+    }
+
+    if (!alt) {
+      const snapPt = findNearestSnapPoint(
+        wRaw.x, wRaw.y, store.state.objects, store.state.layers, snapRad
+      );
+      if (snapPt) {
+        return { x: snapPt.x, y: snapPt.y, snap: snapPt, shiftLocked: false };
+      }
+    }
+    return { x: wRaw.x, y: wRaw.y, snap: null, shiftLocked: false };
+  }
+
+  _updateAutoPan() {
+    const autoPanModes = ['measure', 'polyline', 'draw', 'drag', 'drag-node', 'resize', 'marquee'];
+    if (!this.mode || !autoPanModes.includes(this.mode) || !this.lastMouseScreen) {
+      this._stopAutoPan();
+      return;
+    }
+
+    const { x: sx, y: sy } = this.lastMouseScreen;
+    const margin = 34;
+    const leftEdge = RULER_SIZE + margin;
+    const topEdge = RULER_SIZE + margin;
+    const rightEdge = this.viewW - margin;
+    const bottomEdge = this.viewH - margin;
+
+    let vx = 0, vy = 0;
+    if (sx < leftEdge) vx = Math.min(20, Math.max(3, (leftEdge - sx) * 0.35));
+    else if (sx > rightEdge) vx = -Math.min(20, Math.max(3, (sx - rightEdge) * 0.35));
+
+    if (sy < topEdge) vy = Math.min(20, Math.max(3, (topEdge - sy) * 0.35));
+    else if (sy > bottomEdge) vy = -Math.min(20, Math.max(3, (sy - bottomEdge) * 0.35));
+
+    if (vx === 0 && vy === 0) {
+      this._stopAutoPan();
+      return;
+    }
+
+    if (!this._autoPanRaf) {
+      const step = () => {
+        if (!this.mode || !this.lastMouseScreen) {
+          this._autoPanRaf = null;
+          return;
+        }
+        const { x: mx, y: my } = this.lastMouseScreen;
+        let dx = 0, dy = 0;
+        if (mx < leftEdge) dx = Math.min(22, Math.max(3, (leftEdge - mx) * 0.32));
+        else if (mx > rightEdge) dx = -Math.min(22, Math.max(3, (mx - rightEdge) * 0.32));
+        if (my < topEdge) dy = Math.min(22, Math.max(3, (topEdge - my) * 0.32));
+        else if (my > bottomEdge) dy = -Math.min(22, Math.max(3, (my - bottomEdge) * 0.32));
+
+        if (dx === 0 && dy === 0) {
+          this._autoPanRaf = null;
+          return;
+        }
+
+        this.panX += dx;
+        this.panY += dy;
+        const wRaw = this.screenToWorld(mx, my);
+        this.curWorld = wRaw;
+        this.onCursorMove(wRaw.x, wRaw.y);
+        this._applyActiveModeMove(wRaw, this.lastMouseMods);
+        this.render();
+        this._autoPanRaf = requestAnimationFrame(step);
+      };
+      this._autoPanRaf = requestAnimationFrame(step);
+    }
+  }
+
+  _stopAutoPan() {
+    if (this._autoPanRaf) {
+      cancelAnimationFrame(this._autoPanRaf);
+      this._autoPanRaf = null;
+    }
+  }
+
+  _applyActiveModeMove(wRaw, mods) {
+    const shift = !!(mods.shiftKey || this.shiftPressed);
+    const alt = !!mods.altKey;
+
+    if (this.mode === 'measure' && this.measureLine) {
+      const res = this._resolveSnappedEndpoint(
+        this.measureLine.x0, this.measureLine.y0, wRaw, { shift, alt }
+      );
+      this.hoverSnap = res.snap;
+      this.measureLine.x1 = res.x;
+      this.measureLine.y1 = res.y;
+      this.measureLine.shiftLocked = res.shiftLocked;
+    } else if (this.mode === 'polyline' && this.polyPoints.length) {
+      const prev = this.polyPoints[this.polyPoints.length - 1];
+      const res = this._resolveSnappedEndpoint(prev.x, prev.y, wRaw, { shift, alt });
+      this.hoverSnap = res.snap;
+    } else if (this.mode === 'draw' && this.draftShape) {
+      const wCur = { x: this.snap(wRaw.x), y: this.snap(wRaw.y) };
+      let dx = wCur.x - this.dragStartWorld.x;
+      let dy = wCur.y - this.dragStartWorld.y;
+      if (shift) {
+        const s = Math.max(Math.abs(dx), Math.abs(dy));
+        dx = Math.sign(dx || 1) * s;
+        dy = Math.sign(dy || 1) * s;
+      }
+      this.draftShape.cx = this.dragStartWorld.x + dx / 2;
+      this.draftShape.cy = this.dragStartWorld.y + dy / 2;
+      this.draftShape.w = Math.abs(dx);
+      this.draftShape.h = Math.abs(dy);
+    } else if (this.mode === 'drag-node' && this.draggingNode) {
+      const wx = alt ? wRaw.x : this.snap(wRaw.x);
+      const wy = alt ? wRaw.y : this.snap(wRaw.y);
+      const { obj, spIdx, ptIdx } = this.draggingNode;
+      const pt = obj.subpaths?.[spIdx]?.points?.[ptIdx];
+      if (pt) {
+        pt.x = wx - obj.cx;
+        pt.y = wy - obj.cy;
+      }
+    } else if (this.mode === 'drag') {
+      let dx = wRaw.x - this.dragStartWorld.x;
+      let dy = wRaw.y - this.dragStartWorld.y;
+      if (store.state.editor.snapToGrid && store.state.editor.gridStep && !alt) {
+        const step = store.state.editor.gridStep;
+        dx = Math.round(dx / step) * step;
+        dy = Math.round(dy / step) * step;
+      }
+      if (!this._dragHistoryPushed && (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01)) {
+        store.pushHistory();
+        this._dragHistoryPushed = true;
+      }
+      const byId = new Map(store.state.objects.map(o => [o.id, o]));
+      for (const init of this.initialObjStates) {
+        const obj = byId.get(init.id);
+        if (obj) {
+          obj.cx = init.cx + dx;
+          obj.cy = init.cy + dy;
+        }
+      }
+      store.notify('transform');
+    } else if (this.mode === 'marquee') {
+      this.marqueeEnd = wRaw;
+    }
   }
 
   _bindEvents() {
@@ -300,7 +465,10 @@ export class CadCanvas {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
       if (e.key === 'Shift') {
         this.shiftPressed = true;
-        if (this.mode === 'polyline' || this.mode === 'measure') this.render();
+        if (this.mode === 'polyline' || this.mode === 'measure') {
+          this._applyActiveModeMove(this.curWorld, { ...this.lastMouseMods, shiftKey: true });
+          this.render();
+        }
       }
       if (e.code === 'Space' && !this.spacePressed) {
         this.spacePressed = true;
@@ -329,7 +497,10 @@ export class CadCanvas {
     window.addEventListener('keyup', (e) => {
       if (e.key === 'Shift') {
         this.shiftPressed = false;
-        if (this.mode === 'polyline' || this.mode === 'measure') this.render();
+        if (this.mode === 'polyline' || this.mode === 'measure') {
+          this._applyActiveModeMove(this.curWorld, { ...this.lastMouseMods, shiftKey: false });
+          this.render();
+        }
       }
       if (e.code === 'Space') {
         this.spacePressed = false;
@@ -455,19 +626,20 @@ export class CadCanvas {
         return;
       }
 
-      // Polyline drawing tool (supports Shift 15° angle constraint)
+      // Polyline drawing tool (supports vertex/edge snap + Shift 15° angle constraint)
       if (tool === 'line') {
+        const snapRad = 12 / this.zoom;
         if (this.mode !== 'polyline') {
+          const snapPt = e.altKey ? null : findNearestSnapPoint(wRaw.x, wRaw.y, store.state.objects, store.state.layers, snapRad);
+          const firstPt = snapPt ? { x: snapPt.x, y: snapPt.y } : wSnap;
           this.mode = 'polyline';
-          this.polyPoints = [wSnap];
+          this.polyPoints = [firstPt];
         } else {
-          let nextPt = wSnap;
-          if (e.shiftKey && this.polyPoints.length) {
-            const prev = this.polyPoints[this.polyPoints.length - 1];
-            nextPt = this._constrainAngle(prev.x, prev.y, wRaw.x, wRaw.y, 15);
-          }
+          const prev = this.polyPoints[this.polyPoints.length - 1];
+          const res = this._resolveSnappedEndpoint(prev.x, prev.y, wRaw, { shift: e.shiftKey, alt: e.altKey });
+          const nextPt = res.snap || res.shiftLocked ? { x: res.x, y: res.y } : wSnap;
           // Close if clicking near first vertex
-          if (this.polyPoints.length >= 3 && Math.hypot(nextPt.x - this.polyPoints[0].x, nextPt.y - this.polyPoints[0].y) < 6 / this.zoom) {
+          if (this.polyPoints.length >= 3 && Math.hypot(nextPt.x - this.polyPoints[0].x, nextPt.y - this.polyPoints[0].y) < 8 / this.zoom) {
             this._finishPolyline(true);
             return;
           }
@@ -562,18 +734,24 @@ export class CadCanvas {
       const sy = e.clientY - rect.top;
       const wRaw = this.screenToWorld(sx, sy);
       this.curWorld = wRaw;
+      this.lastMouseScreen = { x: sx, y: sy };
+      this.lastMouseMods = { shiftKey: e.shiftKey, altKey: e.altKey };
       this.onCursorMove(wRaw.x, wRaw.y);
 
       if (!this.mode) {
         if (store.state.editor.tool === 'select' && !this.spacePressed) {
           const h = this._hitHandle(sx, sy);
           this.canvas.style.cursor = h ? h.cursor : 'default';
-        } else if (store.state.editor.tool === 'measure' && !this.spacePressed) {
+        } else if ((store.state.editor.tool === 'measure' || store.state.editor.tool === 'line') && !this.spacePressed) {
           this.canvas.style.cursor = 'crosshair';
-          const snapRad = 11 / this.zoom;
+          const snapRad = 12 / this.zoom;
           this.hoverSnap = e.altKey ? null : findNearestSnapPoint(wRaw.x, wRaw.y, store.state.objects, store.state.layers, snapRad);
-          const tolMm = Math.max(1.5, 9 / this.zoom);
-          this.hoverInspect = inspectGeometryAtPoint(wRaw.x, wRaw.y, store.state.objects, store.state.layers, tolMm);
+          if (store.state.editor.tool === 'measure') {
+            const tolMm = Math.max(1.5, 9 / this.zoom);
+            this.hoverInspect = inspectGeometryAtPoint(wRaw.x, wRaw.y, store.state.objects, store.state.layers, tolMm);
+          } else {
+            this.hoverInspect = null;
+          }
           this.render();
         } else if (this.hoverSnap || this.hoverInspect) {
           this.hoverSnap = null;
@@ -595,77 +773,22 @@ export class CadCanvas {
           this.measureDragMoved = true;
           this.pinnedInspect = null;
         }
-        const snapRad = 11 / this.zoom;
-        this.hoverSnap = e.altKey ? null : findNearestSnapPoint(wRaw.x, wRaw.y, store.state.objects, store.state.layers, snapRad);
-        let target = this.hoverSnap ? { x: this.hoverSnap.x, y: this.hoverSnap.y } : wRaw;
-        if (e.shiftKey || this.shiftPressed) {
-          target = this._constrainAngle(this.measureLine.x0, this.measureLine.y0, target.x, target.y, 15);
-          this.measureLine.shiftLocked = true;
-        } else {
-          this.measureLine.shiftLocked = false;
-        }
-        this.measureLine.x1 = target.x;
-        this.measureLine.y1 = target.y;
+        this._applyActiveModeMove(wRaw, e);
+        this._updateAutoPan();
         this.render();
         return;
       }
 
       if (this.mode === 'polyline') {
+        this._applyActiveModeMove(wRaw, e);
+        this._updateAutoPan();
         this.render();
         return;
       }
 
-      if (this.mode === 'draw' && this.draftShape) {
-        const wCur = { x: this.snap(wRaw.x), y: this.snap(wRaw.y) };
-        let dx = wCur.x - this.dragStartWorld.x;
-        let dy = wCur.y - this.dragStartWorld.y;
-        if (e.shiftKey) {
-          const s = Math.max(Math.abs(dx), Math.abs(dy));
-          dx = Math.sign(dx || 1) * s;
-          dy = Math.sign(dy || 1) * s;
-        }
-        this.draftShape.cx = this.dragStartWorld.x + dx / 2;
-        this.draftShape.cy = this.dragStartWorld.y + dy / 2;
-        this.draftShape.w = Math.abs(dx);
-        this.draftShape.h = Math.abs(dy);
-        this.render();
-        return;
-      }
-
-      if (this.mode === 'drag-node' && this.draggingNode) {
-        const wx = e.altKey ? wRaw.x : this.snap(wRaw.x);
-        const wy = e.altKey ? wRaw.y : this.snap(wRaw.y);
-        const { obj, spIdx, ptIdx } = this.draggingNode;
-        const pt = obj.subpaths?.[spIdx]?.points?.[ptIdx];
-        if (pt) {
-          pt.x = wx - obj.cx;
-          pt.y = wy - obj.cy;
-          this.render();
-        }
-        return;
-      }
-
-      if (this.mode === 'drag') {
-        let dx = wRaw.x - this.dragStartWorld.x;
-        let dy = wRaw.y - this.dragStartWorld.y;
-        if (store.state.editor.snapToGrid && store.state.editor.gridStep && !e.altKey) {
-          const step = store.state.editor.gridStep;
-          dx = Math.round(dx / step) * step;
-          dy = Math.round(dy / step) * step;
-        }
-        if (!this._dragHistoryPushed && (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01)) {
-          store.pushHistory();
-          this._dragHistoryPushed = true;
-        }
-        const byId = new Map(store.state.objects.map(o => [o.id, o]));
-        for (const init of this.initialObjStates) {
-          const obj = byId.get(init.id);
-          if (obj) {
-            obj.cx = init.cx + dx;
-            obj.cy = init.cy + dy;
-          }
-        }
-        store.notify('transform');
+      if (this.mode === 'draw' || this.mode === 'drag-node' || this.mode === 'drag' || this.mode === 'marquee') {
+        this._applyActiveModeMove(wRaw, e);
+        this._updateAutoPan();
         this.render();
         return;
       }
@@ -743,6 +866,7 @@ export class CadCanvas {
     });
 
     window.addEventListener('mouseup', () => {
+      this._stopAutoPan();
       if (!this.mode || this.mode === 'polyline') return;
 
       if (this.mode === 'pan') {
@@ -813,6 +937,7 @@ export class CadCanvas {
   }
 
   _finishPolyline(closed) {
+    this._stopAutoPan();
     if (this.polyPoints.length >= 2) {
       const obj = createPathObjectFromWorldSubpaths(
         [{ points: this.polyPoints, closed }],
@@ -972,14 +1097,17 @@ export class CadCanvas {
       ctx.restore();
     }
 
-    // Active Polyline Preview (with Shift 15° angle constraint & live mm readout)
+    // Active Polyline Preview (with snap + Shift 15° ray snap & live mm readout)
     if (this.mode === 'polyline' && this.polyPoints.length) {
       const layer = layers[editor.activeLayerId] || layers.C00;
       const lastPt = this.polyPoints[this.polyPoints.length - 1];
-      let nextW = { x: this.snap(this.curWorld.x), y: this.snap(this.curWorld.y) };
-      if (this.shiftPressed) {
-        nextW = this._constrainAngle(lastPt.x, lastPt.y, this.curWorld.x, this.curWorld.y, 15);
-      }
+      const res = this._resolveSnappedEndpoint(lastPt.x, lastPt.y, this.curWorld, {
+        shift: this.shiftPressed,
+        alt: this.lastMouseMods.altKey,
+      });
+      const nextW = (res.snap || res.shiftLocked)
+        ? { x: res.x, y: res.y }
+        : { x: this.snap(this.curWorld.x), y: this.snap(this.curWorld.y) };
       ctx.save();
       ctx.strokeStyle = layer.color;
       ctx.lineWidth = 1.8;
@@ -1155,8 +1283,8 @@ export class CadCanvas {
       ctx.restore();
     }
 
-    // Magnetic Snap Indicator (Vertex / Midpoint / Center)
-    if (this.hoverSnap && editor.tool === 'measure') {
+    // Magnetic Snap Indicator (Vertex / Midpoint / Center / Edge)
+    if (this.hoverSnap && (editor.tool === 'measure' || editor.tool === 'line')) {
       const sp = this.worldToScreen(this.hoverSnap.x, this.hoverSnap.y);
       ctx.save();
       ctx.lineWidth = 1.8;
@@ -1172,6 +1300,9 @@ export class CadCanvas {
         ctx.lineTo(sp.x, sp.y + 6); ctx.lineTo(sp.x - 6, sp.y);
         ctx.closePath();
         ctx.stroke();
+      } else if (this.hoverSnap.kind === 'edge') {
+        ctx.strokeStyle = '#fbbf24';
+        ctx.strokeRect(sp.x - 5, sp.y - 5, 10, 10);
       } else {
         ctx.strokeStyle = '#f97316';
         ctx.beginPath();
