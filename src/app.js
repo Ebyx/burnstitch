@@ -275,8 +275,9 @@ function applyUiLayout() {
 }
 
 function activateCompactTab(tabName) {
+  if (!tabName) return;
   uiLayout.activeCompactTab = tabName;
-  document.querySelectorAll('.ctab-btn').forEach(b => {
+  document.querySelectorAll('#compact-tabs .ctab-btn[data-ctab]').forEach(b => {
     b.classList.toggle('active', b.dataset.ctab === tabName);
   });
 
@@ -360,7 +361,7 @@ function bindLayoutControls() {
     applyUiLayout();
   });
 
-  document.querySelectorAll('.ctab-btn').forEach(btn => {
+  document.querySelectorAll('#compact-tabs .ctab-btn[data-ctab]').forEach(btn => {
     btn.addEventListener('click', () => {
       if (!uiLayout.showRight) uiLayout.showRight = true;
       activateCompactTab(btn.dataset.ctab);
@@ -722,7 +723,8 @@ function renderFontGallery() {
   const grid = $('fs-font-grid');
   if (!grid) return;
   const roOnly = !!$('chk-fonts-ro-only')?.checked;
-  const sampleTxt = ($('fs-text-input')?.value || 'Atelier').trim().slice(0, 14) || 'Atelier';
+  const sampleTxt = ($('fs-text-input')?.value || 'Atelier').trim().slice(0, 18) || 'Atelier';
+  const samplePx = sampleTxt.length > 13 ? 14 : sampleTxt.length > 9 ? 17 : 21;
   const fonts = getAllFonts().filter(f => !roOnly || f.diacritics || f.isCustom);
   if ($('fs-font-count')) {
     $('fs-font-count').textContent = `${fonts.length} ${getLang() === 'en' ? 'fonts' : 'fonturi'}`;
@@ -732,19 +734,39 @@ function renderFontGallery() {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'font-card' + (f.id === activeFontId ? ' active' : '') + (f.diacritics ? ' has-ro' : '');
-    const previewCss = f.css.replace('100px', '21px');
-    const badge = f.diacritics
-      ? `<span class="fc-ro-badge" title="Suporta diacritice romanesti: Ă Â Î Ș Ț">RO</span>`
-      : (f.isCustom ? `<span class="fc-ro-badge" title="Font personalizat .TTF/.OTF">TTF</span>` : '');
-    card.innerHTML = `
-      ${badge}
-      <span class="fc-sample" style="font:${previewCss};">${sampleTxt}</span>
-      <span class="fc-name">${f.name}</span>
-    `;
+
+    if (f.diacritics || f.isCustom) {
+      const badge = document.createElement('span');
+      badge.className = 'fc-ro-badge';
+      badge.textContent = f.isCustom ? 'TTF' : 'RO';
+      badge.title = f.isCustom ? 'Font personalizat .TTF/.OTF' : 'Suporta diacritice romanesti: Ă Â Î Ș Ț';
+      card.appendChild(badge);
+    }
+
+    const sample = document.createElement('span');
+    sample.className = 'fc-sample';
+    sample.style.font = f.css.replace(/\b\d+px\b/, `${samplePx}px`);
+    sample.textContent = sampleTxt;
+    card.appendChild(sample);
+
+    const name = document.createElement('span');
+    name.className = 'fc-name';
+    name.textContent = f.name;
+    card.appendChild(name);
+
     card.addEventListener('click', () => {
       activeFontId = f.id;
-      applyFontStudioToSelected();
-      renderFontGallery();
+      const applyNow = () => {
+        applyFontStudioToSelected();
+        renderFontGallery();
+      };
+      if (document.fonts?.load && !f.isSingleLine) {
+        document.fonts.load(f.css.replace(/\b\d+px\b/, '40px'), sampleTxt).then(() => {
+          clearFontTraceCache();
+          applyNow();
+        }).catch(applyNow);
+      }
+      applyNow();
     });
     grid.appendChild(card);
   }
@@ -1082,6 +1104,18 @@ function bindEmbroideryControls() {
 
   // Dedicated Embroidery Font Studio Controls
   $('chk-fonts-ro-only').addEventListener('change', renderFontGallery);
+  if (document.fonts?.load) {
+    // Proactively load all curated Google Fonts so every preview card & canvas trace uses the real typeface
+    Promise.allSettled(
+      getAllFonts()
+        .filter(f => !f.isSingleLine && !f.isCustom)
+        .map(f => document.fonts.load(f.css.replace(/\b\d+px\b/, '24px'), 'Atelier'))
+    ).then(() => {
+      clearFontTraceCache();
+      renderFontGallery();
+      cad.render();
+    });
+  }
   if (document.fonts?.ready) {
     document.fonts.ready.then(() => {
       clearFontTraceCache();
