@@ -1,0 +1,1204 @@
+// Interactive High-DPI 2D CAD Workspace Canvas (LightBurn-inspired)
+import { store, genId } from './state.js';
+import {
+  getWorldPolylines,
+  getObjectBounds,
+  getCombinedBounds,
+  hitTestObject,
+  testMarqueeSelection,
+  createPathObjectFromWorldSubpaths,
+  convertObjectToEditablePath,
+  smoothPolylineChaikin,
+  transformWorldToLocal,
+  transformLocalToWorld,
+} from './geometry.js';
+import { buildVectorText } from './font.js';
+import { processRasterImage } from './importers.js';
+
+const RULER_SIZE = 24;
+
+export class CadCanvas {
+  constructor(canvas, { onCursorMove, onJogClick, onTextRequested }) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.onCursorMove = onCursorMove || (() => {});
+    this.onJogClick = onJogClick || (() => {});
+    this.onTextRequested = onTextRequested || (() => {});
+
+    // Viewport state (world mm -> screen px)
+    this.zoom = 1.4; // px per mm
+    this.panX = 60;  // screen x of world x=0
+    this.panY = 600; // screen y of world y=0
+    this.viewW = 800;
+    this.viewH = 600;
+
+    // Interaction state
+    this.mode = null; // null | 'pan' | 'drag' | 'marquee' | 'resize' | 'rotate' | 'draw' | 'polyline' | 'measure'
+    this.spacePressed = false;
+    this.dragStartScreen = null;
+    this.dragStartWorld = null;
+    this.curWorld = { x: 0, y: 0 };
+    this.marqueeEnd = null;
+    this.activeHandle = null;
+    this.initialObjStates = [];
+    this.initialBounds = null;
+    this.draftShape = null;
+    this.polyPoints = [];
+    this.measureLine = null;
+
+    // Node Editor state
+    this.selectedNode = null; // { objId, spIdx, ptIdx }
+    this.draggingNode = null;
+
+    // Camera Underlay & Tile Preview Overlay
+    this.cameraOverlay = null;
+    this.cameraOpacity = 0.55;
+    this.tileOverlay = null; // { tiles: [...] } or null
+
+    this._bindEvents();
+    if (typeof ResizeObserver !== 'undefined' && this.canvas.parentElement) {
+      this._ro = new ResizeObserver(() => this.resize());
+      this._ro.observe(this.canvas.parentElement);
+    }
+    this.resize();
+    this.fitBed();
+  }
+
+  resize() {
+    const parent = this.canvas.parentElement;
+    if (!parent) return;
+    const rect = parent.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    this.viewW = Math.max(100, rect.width);
+    this.viewH = Math.max(100, rect.height);
+    this.canvas.width = Math.floor(this.viewW * dpr);
+    this.canvas.height = Math.floor(this.viewH * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.render();
+  }
+
+  fitBed() {
+    const { bedWidth, bedHeight } = store.state.machine;
+    const availW = Math.max(100, this.viewW - RULER_SIZE - 48);
+    const availH = Math.max(100, this.viewH - RULER_SIZE - 48);
+    this.zoom = Math.min(availW / bedWidth, availH / bedHeight);
+    this.panX = RULER_SIZE + (this.viewW - RULER_SIZE - bedWidth * this.zoom) / 2;
+    this.panY = RULER_SIZE + (this.viewH - RULER_SIZE + bedHeight * this.zoom) / 2;
+    this.render();
+  }
+
+  fitSelection() {
+    const sel = store.getSelectedObjects();
+    const targets = sel.length ? sel : store.state.objects;
+    const b = getCombinedBounds(targets);
+    if (!b) return this.fitBed();
+    const availW = Math.max(100, this.viewW - RULER_SIZE - 80);
+    const availH = Math.max(100, this.viewH - RULER_SIZE - 80);
+    this.zoom = Math.min(availW / Math.max(10, b.width), availH / Math.max(10, b.height), 12);
+    this.panX = RULER_SIZE + (this.viewW - RULER_SIZE) / 2 - b.cx * this.zoom;
+    this.panY = RULER_SIZE + (this.viewH - RULER_SIZE) / 2 + b.cy * this.zoom;
+    this.render();
+  }
+
+  worldToScreen(wx, wy) {
+    return {
+      x: this.panX + wx * this.zoom,
+      y: this.panY - wy * this.zoom,
+    };
+  }
+
+  screenToWorld(sx, sy) {
+    return {
+      x: (sx - this.panX) / this.zoom,
+      y: (this.panY - sy) / this.zoom,
+    };
+  }
+
+  snap(val) {
+    const { snapToGrid, gridStep } = store.state.editor;
+    if (!snapToGrid || !gridStep) return val;
+    return Math.round(val / gridStep) * gridStep;
+  }
+
+  _getSelectionHandles(bounds) {
+    if (!bounds) return [];
+    const tl = this.worldToScreen(bounds.minX, bounds.maxY);
+    const tr = this.worldToScreen(bounds.maxX, bounds.maxY);
+    const bl = this.worldToScreen(bounds.minX, bounds.minY);
+    const br = this.worldToScreen(bounds.maxX, bounds.minY);
+    const mx = (tl.x + tr.x) / 2;
+    const my = (tl.y + bl.y) / 2;
+    return [
+      { id: 'nw', x: tl.x, y: tl.y, cursor: 'nwse-resize' },
+      { id: 'n',  x: mx,   y: tl.y, cursor: 'ns-resize' },
+      { id: 'ne', x: tr.x, y: tr.y, cursor: 'nesw-resize' },
+      { id: 'e',  x: tr.x, y: my,   cursor: 'ew-resize' },
+      { id: 'se', x: br.x, y: br.y, cursor: 'nwse-resize' },
+      { id: 's',  x: mx,   y: bl.y, cursor: 'ns-resize' },
+      { id: 'sw', x: bl.x, y: bl.y, cursor: 'nesw-resize' },
+      { id: 'w',  x: tl.x, y: my,   cursor: 'ew-resize' },
+      { id: 'rot', x: mx,  y: tl.y - 24, cursor: 'grab' },
+    ];
+  }
+
+  _hitHandle(sx, sy) {
+    const sel = store.getSelectedObjects();
+    if (!sel.length) return null;
+    const b = getCombinedBounds(sel);
+    const handles = this._getSelectionHandles(b);
+    for (const h of handles) {
+      if (Math.hypot(sx - h.x, sy - h.y) <= 8) return h;
+    }
+    return null;
+  }
+
+  _ensureEditablePath(obj) {
+    if (!obj || obj.type === 'image') return null;
+    if (obj.type === 'path' && !obj.rotation && !obj.flipX && !obj.flipY &&
+        Math.abs((obj.baseW || obj.w) - obj.w) < 1e-4 && Math.abs((obj.baseH || obj.h) - obj.h) < 1e-4) {
+      return obj;
+    }
+    const idx = store.state.objects.findIndex(o => o.id === obj.id);
+    if (idx < 0) return null;
+    const conv = convertObjectToEditablePath(obj);
+    if (!conv) return null;
+    store.state.objects[idx] = conv;
+    return conv;
+  }
+
+  _recomputePathBounds(obj) {
+    if (!obj || obj.type !== 'path' || !obj.subpaths) return;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const sp of obj.subpaths) {
+      for (const p of sp.points) {
+        const wx = p.x + obj.cx, wy = p.y + obj.cy;
+        if (wx < minX) minX = wx;
+        if (wx > maxX) maxX = wx;
+        if (wy < minY) minY = wy;
+        if (wy > maxY) maxY = wy;
+      }
+    }
+    if (!isFinite(minX)) return;
+    const ncx = (minX + maxX) / 2;
+    const ncy = (minY + maxY) / 2;
+    const dx = ncx - obj.cx, dy = ncy - obj.cy;
+    for (const sp of obj.subpaths) {
+      for (const p of sp.points) { p.x -= dx; p.y -= dy; }
+    }
+    obj.cx = ncx;
+    obj.cy = ncy;
+    obj.w = obj.baseW = Math.max(0.1, maxX - minX);
+    obj.h = obj.baseH = Math.max(0.1, maxY - minY);
+  }
+
+  _hitNodeOrMidpoint(sx, sy) {
+    const sel = store.getSelectedObjects();
+    if (sel.length !== 1 || sel[0].type === 'image') return null;
+    const obj = sel[0];
+    const polys = getWorldPolylines(obj);
+
+    // First check exact vertex handles
+    for (let spIdx = 0; spIdx < polys.length; spIdx++) {
+      const pts = polys[spIdx].points;
+      for (let ptIdx = 0; ptIdx < pts.length; ptIdx++) {
+        const sp = this.worldToScreen(pts[ptIdx].x, pts[ptIdx].y);
+        if (Math.hypot(sx - sp.x, sy - sp.y) <= 8) {
+          return { kind: 'vertex', obj, spIdx, ptIdx };
+        }
+      }
+    }
+
+    // Next check segment midpoint insert handles (+)
+    for (let spIdx = 0; spIdx < polys.length; spIdx++) {
+      const poly = polys[spIdx];
+      const pts = poly.points;
+      const count = poly.closed ? pts.length : pts.length - 1;
+      for (let i = 0; i < count; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        const midW = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        const midS = this.worldToScreen(midW.x, midW.y);
+        if (Math.hypot(sx - midS.x, sy - midS.y) <= 7) {
+          return { kind: 'midpoint', obj, spIdx, insertAfter: i, worldPt: midW };
+        }
+      }
+    }
+    return null;
+  }
+
+  smoothSelectedPath() {
+    const sel = store.getSelectedObjects();
+    if (sel.length !== 1 || sel[0].type === 'image') return false;
+    store.pushHistory();
+    const pathObj = this._ensureEditablePath(sel[0]);
+    if (!pathObj) return false;
+    pathObj.subpaths = pathObj.subpaths.map(sp => smoothPolylineChaikin(sp, 1));
+    this._recomputePathBounds(pathObj);
+    store.notify('objects');
+    this.render();
+    return true;
+  }
+
+  deleteSelectedNode() {
+    if (!this.selectedNode) return false;
+    const obj = store.state.objects.find(o => o.id === this.selectedNode.objId);
+    if (!obj) return false;
+    store.pushHistory();
+    const pathObj = this._ensureEditablePath(obj);
+    const sp = pathObj?.subpaths?.[this.selectedNode.spIdx];
+    if (!sp || sp.points.length <= (sp.closed ? 3 : 2)) return false;
+    sp.points.splice(this.selectedNode.ptIdx, 1);
+    this._recomputePathBounds(pathObj);
+    this.selectedNode = null;
+    store.notify('objects');
+    this.render();
+    return true;
+  }
+
+  toggleCloseSelectedPath() {
+    const sel = store.getSelectedObjects();
+    if (sel.length !== 1 || sel[0].type === 'image') return false;
+    store.pushHistory();
+    const pathObj = this._ensureEditablePath(sel[0]);
+    if (!pathObj || !pathObj.subpaths.length) return false;
+    const spIdx = this.selectedNode?.spIdx ?? 0;
+    const sp = pathObj.subpaths[spIdx];
+    if (sp && sp.points.length >= 3) {
+      sp.closed = !sp.closed;
+      store.notify('objects');
+      this.render();
+      return true;
+    }
+    return false;
+  }
+
+  _bindEvents() {
+    window.addEventListener('resize', () => this.resize());
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+      if (e.code === 'Space' && !this.spacePressed) {
+        this.spacePressed = true;
+        this.canvas.style.cursor = 'grab';
+      }
+      if (e.key === 'Escape') {
+        if (this.mode === 'polyline') {
+          this._finishPolyline(false);
+        } else {
+          this.draftShape = null;
+          this.measureLine = null;
+          this.mode = null;
+          store.state.editor.tool = 'select';
+          store.notify('tool');
+        }
+        this.render();
+      }
+      if (e.key === 'Enter' && this.mode === 'polyline') {
+        this._finishPolyline(false);
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') {
+        this.spacePressed = false;
+        this.canvas.style.cursor = 'default';
+      }
+    });
+
+    this.canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const before = this.screenToWorld(sx, sy);
+      const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+      this.zoom = Math.max(0.15, Math.min(40, this.zoom * factor));
+      const after = this.worldToScreen(before.x, before.y);
+      this.panX += sx - after.x;
+      this.panY += sy - after.y;
+      this.render();
+    }, { passive: false });
+
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    this.canvas.addEventListener('mousedown', (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const wRaw = this.screenToWorld(sx, sy);
+      const wSnap = { x: this.snap(wRaw.x), y: this.snap(wRaw.y) };
+      const tool = store.state.editor.tool;
+
+      // Right-click on vertex in Node Editor deletes that node!
+      if (e.button === 2 && tool === 'node') {
+        const hit = this._hitNodeOrMidpoint(sx, sy);
+        if (hit && hit.kind === 'vertex') {
+          this.selectedNode = { objId: hit.obj.id, spIdx: hit.spIdx, ptIdx: hit.ptIdx };
+          this.deleteSelectedNode();
+          return;
+        }
+      }
+
+      // Middle click, Right click, Space+click, or Pan tool -> Pan
+      if (e.button === 1 || e.button === 2 || this.spacePressed || tool === 'pan') {
+        this.mode = 'pan';
+        this.dragStartScreen = { x: sx, y: sy, panX: this.panX, panY: this.panY };
+        this.canvas.style.cursor = 'grabbing';
+        return;
+      }
+
+      if (e.button !== 0) return;
+
+      // Node Editor tool (drag vertices, click midpoint + to insert vertex)
+      if (tool === 'node') {
+        const hit = this._hitNodeOrMidpoint(sx, sy);
+        if (hit && hit.kind === 'vertex') {
+          store.pushHistory();
+          const pathObj = this._ensureEditablePath(hit.obj);
+          if (pathObj) {
+            this.selectedNode = { objId: pathObj.id, spIdx: hit.spIdx, ptIdx: hit.ptIdx };
+            this.draggingNode = { obj: pathObj, spIdx: hit.spIdx, ptIdx: hit.ptIdx };
+            this.mode = 'drag-node';
+            this.render();
+            return;
+          }
+        } else if (hit && hit.kind === 'midpoint') {
+          store.pushHistory();
+          const pathObj = this._ensureEditablePath(hit.obj);
+          if (pathObj) {
+            const sp = pathObj.subpaths[hit.spIdx];
+            const newIdx = hit.insertAfter + 1;
+            sp.points.splice(newIdx, 0, {
+              x: hit.worldPt.x - pathObj.cx,
+              y: hit.worldPt.y - pathObj.cy,
+            });
+            this.selectedNode = { objId: pathObj.id, spIdx: hit.spIdx, ptIdx: newIdx };
+            this.draggingNode = { obj: pathObj, spIdx: hit.spIdx, ptIdx: newIdx };
+            this.mode = 'drag-node';
+            this.render();
+            return;
+          }
+        }
+        // Otherwise pick a vector object to edit its nodes
+        const tolMm = Math.max(1.5, 8 / this.zoom);
+        const objs = store.state.objects;
+        for (let i = objs.length - 1; i >= 0; i--) {
+          const o = objs[i];
+          const l = store.state.layers[o.layerId];
+          if (!l || !l.show || o.type === 'image') continue;
+          if (hitTestObject(wRaw.x, wRaw.y, o, tolMm, true)) {
+            store.setSelection([o.id]);
+            this.selectedNode = null;
+            this.render();
+            return;
+          }
+        }
+        this.selectedNode = null;
+        this.render();
+        return;
+      }
+
+      // Click-to-jog laser head
+      if (tool === 'jog') {
+        this.onJogClick(wRaw.x, wRaw.y);
+        return;
+      }
+
+      // Measure tool
+      if (tool === 'measure') {
+        this.mode = 'measure';
+        this.measureLine = { x0: wRaw.x, y0: wRaw.y, x1: wRaw.x, y1: wRaw.y };
+        this.render();
+        return;
+      }
+
+      // Text placement tool
+      if (tool === 'text') {
+        this.onTextRequested(wSnap.x, wSnap.y);
+        return;
+      }
+
+      // Polyline drawing tool
+      if (tool === 'line') {
+        if (this.mode !== 'polyline') {
+          this.mode = 'polyline';
+          this.polyPoints = [wSnap];
+        } else {
+          // Close if clicking near first vertex
+          if (this.polyPoints.length >= 3 && Math.hypot(wSnap.x - this.polyPoints[0].x, wSnap.y - this.polyPoints[0].y) < 6 / this.zoom) {
+            this._finishPolyline(true);
+            return;
+          }
+          this.polyPoints.push(wSnap);
+        }
+        this.render();
+        return;
+      }
+
+      // Primitive shape drawing tools
+      if (tool === 'rect' || tool === 'ellipse' || tool === 'polygon') {
+        this.mode = 'draw';
+        this.dragStartWorld = wSnap;
+        this.draftShape = {
+          type: tool,
+          layerId: store.state.editor.activeLayerId,
+          cx: wSnap.x,
+          cy: wSnap.y,
+          w: 0,
+          h: 0,
+          rotation: 0,
+          rx: store.state.editor.rectRadius || 0,
+          sides: store.state.editor.polygonSides || 6,
+        };
+        return;
+      }
+
+      // Select tool
+      const handle = this._hitHandle(sx, sy);
+      if (handle) {
+        const sel = store.getSelectedObjects();
+        this.initialBounds = getCombinedBounds(sel);
+        this.initialObjStates = sel.map(o => ({
+          id: o.id, cx: o.cx, cy: o.cy, w: o.w, h: o.h, rotation: o.rotation || 0,
+        }));
+        this.dragStartWorld = wRaw;
+        this.activeHandle = handle.id;
+        store.pushHistory();
+        this.mode = handle.id === 'rot' ? 'rotate' : 'resize';
+        return;
+      }
+
+      // Hit test objects (topmost first)
+      const tolMm = Math.max(1.5, 7 / this.zoom);
+      let hitObj = null;
+      const objs = store.state.objects;
+      for (let i = objs.length - 1; i >= 0; i--) {
+        const o = objs[i];
+        const l = store.state.layers[o.layerId];
+        if (!l || !l.show) continue;
+        const fillHit = l.mode === 'fill' || l.mode === 'fill+line' || o.type === 'image' || o.type === 'text';
+        if (hitTestObject(wRaw.x, wRaw.y, o, tolMm, fillHit)) {
+          hitObj = o;
+          break;
+        }
+      }
+
+      if (hitObj) {
+        let selIds = [...store.state.editor.selectedIds];
+        if (e.shiftKey) {
+          if (selIds.includes(hitObj.id)) selIds = selIds.filter(id => id !== hitObj.id);
+          else selIds.push(hitObj.id);
+          store.setSelection(selIds);
+        } else if (!selIds.includes(hitObj.id)) {
+          selIds = [hitObj.id];
+          store.setSelection(selIds);
+        }
+        const selObjs = store.getSelectedObjects();
+        this.initialObjStates = selObjs.map(o => ({ id: o.id, cx: o.cx, cy: o.cy }));
+        this.dragStartWorld = wRaw;
+        this.mode = 'drag';
+        this._dragHistoryPushed = false;
+      } else {
+        if (!e.shiftKey) store.setSelection([]);
+        this.mode = 'marquee';
+        this.marqueeShift = e.shiftKey;
+        this.dragStartWorld = wRaw;
+        this.marqueeEnd = wRaw;
+      }
+      this.render();
+    });
+
+    this.canvas.addEventListener('dblclick', () => {
+      if (this.mode === 'polyline') {
+        this._finishPolyline(false);
+      }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const wRaw = this.screenToWorld(sx, sy);
+      this.curWorld = wRaw;
+      this.onCursorMove(wRaw.x, wRaw.y);
+
+      if (!this.mode) {
+        if (store.state.editor.tool === 'select' && !this.spacePressed) {
+          const h = this._hitHandle(sx, sy);
+          this.canvas.style.cursor = h ? h.cursor : 'default';
+        }
+        return;
+      }
+
+      if (this.mode === 'pan') {
+        this.panX = this.dragStartScreen.panX + (sx - this.dragStartScreen.x);
+        this.panY = this.dragStartScreen.panY + (sy - this.dragStartScreen.y);
+        this.render();
+        return;
+      }
+
+      if (this.mode === 'measure') {
+        this.measureLine.x1 = wRaw.x;
+        this.measureLine.y1 = wRaw.y;
+        this.render();
+        return;
+      }
+
+      if (this.mode === 'polyline') {
+        this.render();
+        return;
+      }
+
+      if (this.mode === 'draw' && this.draftShape) {
+        const wCur = { x: this.snap(wRaw.x), y: this.snap(wRaw.y) };
+        let dx = wCur.x - this.dragStartWorld.x;
+        let dy = wCur.y - this.dragStartWorld.y;
+        if (e.shiftKey) {
+          const s = Math.max(Math.abs(dx), Math.abs(dy));
+          dx = Math.sign(dx || 1) * s;
+          dy = Math.sign(dy || 1) * s;
+        }
+        this.draftShape.cx = this.dragStartWorld.x + dx / 2;
+        this.draftShape.cy = this.dragStartWorld.y + dy / 2;
+        this.draftShape.w = Math.abs(dx);
+        this.draftShape.h = Math.abs(dy);
+        this.render();
+        return;
+      }
+
+      if (this.mode === 'drag-node' && this.draggingNode) {
+        const wx = e.altKey ? wRaw.x : this.snap(wRaw.x);
+        const wy = e.altKey ? wRaw.y : this.snap(wRaw.y);
+        const { obj, spIdx, ptIdx } = this.draggingNode;
+        const pt = obj.subpaths?.[spIdx]?.points?.[ptIdx];
+        if (pt) {
+          pt.x = wx - obj.cx;
+          pt.y = wy - obj.cy;
+          this.render();
+        }
+        return;
+      }
+
+      if (this.mode === 'drag') {
+        let dx = wRaw.x - this.dragStartWorld.x;
+        let dy = wRaw.y - this.dragStartWorld.y;
+        if (store.state.editor.snapToGrid && store.state.editor.gridStep && !e.altKey) {
+          const step = store.state.editor.gridStep;
+          dx = Math.round(dx / step) * step;
+          dy = Math.round(dy / step) * step;
+        }
+        if (!this._dragHistoryPushed && (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01)) {
+          store.pushHistory();
+          this._dragHistoryPushed = true;
+        }
+        const byId = new Map(store.state.objects.map(o => [o.id, o]));
+        for (const init of this.initialObjStates) {
+          const obj = byId.get(init.id);
+          if (obj) {
+            obj.cx = init.cx + dx;
+            obj.cy = init.cy + dy;
+          }
+        }
+        store.notify('transform');
+        this.render();
+        return;
+      }
+
+      if (this.mode === 'resize' && this.initialBounds) {
+        const b = this.initialBounds;
+        const h = this.activeHandle;
+        let minX = b.minX, maxX = b.maxX, minY = b.minY, maxY = b.maxY;
+        const wx = this.snap(wRaw.x), wy = this.snap(wRaw.y);
+
+        if (h.includes('e')) maxX = Math.max(minX + 1, wx);
+        if (h.includes('w')) minX = Math.min(maxX - 1, wx);
+        if (h.includes('n')) maxY = Math.max(minY + 1, wy);
+        if (h.includes('s')) minY = Math.min(maxY - 1, wy);
+
+        let scaleX = (maxX - minX) / Math.max(0.1, b.width);
+        let scaleY = (maxY - minY) / Math.max(0.1, b.height);
+
+        const isCorner = h.length === 2;
+        if (isCorner && (store.state.editor.aspectLock || e.shiftKey)) {
+          const uni = Math.max(scaleX, scaleY);
+          scaleX = scaleY = uni;
+          if (h.includes('w')) minX = maxX - b.width * uni;
+          else maxX = minX + b.width * uni;
+          if (h.includes('s')) minY = maxY - b.height * uni;
+          else maxY = minY + b.height * uni;
+        }
+
+        const anchorX = h.includes('w') ? b.maxX : h.includes('e') ? b.minX : b.cx;
+        const anchorY = h.includes('s') ? b.maxY : h.includes('n') ? b.minY : b.cy;
+
+        const byId = new Map(store.state.objects.map(o => [o.id, o]));
+        for (const init of this.initialObjStates) {
+          const obj = byId.get(init.id);
+          if (!obj) continue;
+          obj.w = Math.max(0.5, init.w * scaleX);
+          obj.h = Math.max(0.5, init.h * scaleY);
+          obj.cx = anchorX + (init.cx - anchorX) * scaleX;
+          obj.cy = anchorY + (init.cy - anchorY) * scaleY;
+        }
+        store.notify('transform');
+        this.render();
+        return;
+      }
+
+      if (this.mode === 'rotate' && this.initialBounds) {
+        const cx = this.initialBounds.cx;
+        const cy = this.initialBounds.cy;
+        const a0 = Math.atan2(this.dragStartWorld.y - cy, this.dragStartWorld.x - cx);
+        const a1 = Math.atan2(wRaw.y - cy, wRaw.x - cx);
+        let deltaDeg = ((a1 - a0) * 180) / Math.PI;
+        if (e.shiftKey) deltaDeg = Math.round(deltaDeg / 15) * 15;
+
+        const rad = (deltaDeg * Math.PI) / 180;
+        const cos = Math.cos(rad), sin = Math.sin(rad);
+        const byId = new Map(store.state.objects.map(o => [o.id, o]));
+
+        for (const init of this.initialObjStates) {
+          const obj = byId.get(init.id);
+          if (!obj) continue;
+          const rx = init.cx - cx, ry = init.cy - cy;
+          obj.cx = cx + rx * cos - ry * sin;
+          obj.cy = cy + rx * sin + ry * cos;
+          obj.rotation = Math.round((init.rotation + deltaDeg) * 10) / 10;
+        }
+        store.notify('transform');
+        this.render();
+        return;
+      }
+
+      if (this.mode === 'marquee') {
+        this.marqueeEnd = wRaw;
+        this.render();
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!this.mode || this.mode === 'polyline') return;
+
+      if (this.mode === 'pan') {
+        this.canvas.style.cursor = this.spacePressed ? 'grab' : 'default';
+      } else if (this.mode === 'drag-node' && this.draggingNode) {
+        this._recomputePathBounds(this.draggingNode.obj);
+        this.draggingNode = null;
+        store.notify('transform');
+      } else if (this.mode === 'draw' && this.draftShape) {
+        if (this.draftShape.w >= 0.5 && this.draftShape.h >= 0.5) {
+          const names = { rect: 'Dreptunghi', ellipse: 'Elipsa', polygon: 'Poligon' };
+          store.addObject({
+            ...this.draftShape,
+            id: genId(this.draftShape.type),
+            name: names[this.draftShape.type] || 'Forma',
+            flipX: false,
+            flipY: false,
+          });
+        }
+        this.draftShape = null;
+        store.state.editor.tool = 'select';
+        store.notify('tool');
+      } else if (this.mode === 'marquee' && this.marqueeEnd) {
+        const minX = Math.min(this.dragStartWorld.x, this.marqueeEnd.x);
+        const maxX = Math.max(this.dragStartWorld.x, this.marqueeEnd.x);
+        const minY = Math.min(this.dragStartWorld.y, this.marqueeEnd.y);
+        const maxY = Math.max(this.dragStartWorld.y, this.marqueeEnd.y);
+        if (maxX - minX > 1 || maxY - minY > 1) {
+          // LightBurn convention:
+          // Left -> Right (Red solid box): Enclosing selection (only objects 100% inside)
+          // Right -> Left (Green dashed box): Crossing selection (any object touched/crossed)
+          const isCrossing = this.marqueeEnd.x < this.dragStartWorld.x;
+          const selectMode = isCrossing ? 'crossing' : 'enclosing';
+          const rect = { minX, maxX, minY, maxY };
+          const hits = this.marqueeShift ? [...store.state.editor.selectedIds] : [];
+          const hitSet = new Set(hits);
+
+          for (const obj of store.state.objects) {
+            const l = store.state.layers[obj.layerId];
+            if (!l || !l.show) continue;
+            const treatFilled = l.mode === 'fill' || l.mode === 'fill+line' || obj.type === 'image';
+            if (testMarqueeSelection(obj, rect, selectMode, treatFilled)) {
+              if (!hitSet.has(obj.id)) {
+                hitSet.add(obj.id);
+                hits.push(obj.id);
+              }
+            }
+          }
+          store.setSelection(hits);
+        }
+        this.marqueeEnd = null;
+        this.marqueeShift = false;
+      }
+
+      this.mode = null;
+      this.activeHandle = null;
+      this.render();
+    });
+  }
+
+  _finishPolyline(closed) {
+    if (this.polyPoints.length >= 2) {
+      const obj = createPathObjectFromWorldSubpaths(
+        [{ points: this.polyPoints, closed }],
+        { name: closed ? 'Poligon liber' : 'Linie', layerId: store.state.editor.activeLayerId }
+      );
+      if (obj) store.addObject(obj);
+    }
+    this.polyPoints = [];
+    this.mode = null;
+    store.state.editor.tool = 'select';
+    store.notify('tool');
+    this.render();
+  }
+
+  // ---------- Cached Live Dither Preview for Raster Images ----------
+  _getRasterPreviewCanvas(obj, layer) {
+    const key = [
+      layer.dither, layer.brightness, layer.contrast, layer.gamma,
+      layer.invert, layer.threshold, layer.dpi, obj.flipX, obj.flipY,
+      Math.round(obj.w), Math.round(obj.h),
+    ].join('|');
+
+    if (obj._previewCanvas && obj._previewKey === key) {
+      return obj._previewCanvas;
+    }
+
+    const res = processRasterImage(obj, layer, { maxDim: 550 });
+    if (!res) return null;
+
+    const c = document.createElement('canvas');
+    c.width = res.widthPx;
+    c.height = res.heightPx;
+    const cctx = c.getContext('2d');
+    const imgData = cctx.createImageData(res.widthPx, res.heightPx);
+    const d = imgData.data;
+
+    for (let i = 0; i < res.burn.length; i++) {
+      const b = res.burn[i];
+      const p = i * 4;
+      if (b === 0) {
+        d[p] = 240; d[p + 1] = 244; d[p + 2] = 248; d[p + 3] = 28;
+      } else {
+        // Warm charred-wood / amber-white visual representation on dark bed
+        const inv = 255 - b;
+        d[p] = Math.round(255 - b * 0.15);
+        d[p + 1] = Math.round(230 - b * 0.45);
+        d[p + 2] = Math.round(200 - b * 0.65);
+        d[p + 3] = Math.max(40, b);
+      }
+    }
+    cctx.putImageData(imgData, 0, 0);
+    obj._previewCanvas = c;
+    obj._previewKey = key;
+    return c;
+  }
+
+  // ---------- Main Render Loop ----------
+  render() {
+    const ctx = this.ctx;
+    const { machine, editor, layers, objects, laser } = store.state;
+    const w = this.viewW, h = this.viewH;
+
+    // Background
+    ctx.fillStyle = '#11161f';
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(RULER_SIZE, RULER_SIZE, w - RULER_SIZE, h - RULER_SIZE);
+    ctx.clip();
+
+    // Workspace Bed Rectangle
+    const bedBL = this.worldToScreen(0, 0);
+    const bedTR = this.worldToScreen(machine.bedWidth, machine.bedHeight);
+    const bedX = bedBL.x;
+    const bedY = bedTR.y;
+    const bedW = bedTR.x - bedBL.x;
+    const bedH = bedBL.y - bedTR.y;
+
+    ctx.fillStyle = '#161c27';
+    ctx.fillRect(bedX, bedY, bedW, bedH);
+
+    // Camera Alignment Overlay (Rectified Top-Down Bed Snapshot)
+    if (this.cameraOverlay) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.05, Math.min(1, this.cameraOpacity));
+      ctx.drawImage(this.cameraOverlay, bedX, bedY, bedW, bedH);
+      ctx.restore();
+    }
+
+    // Adaptive Grid
+    if (editor.showGrid) {
+      const majorStep = this.zoom < 0.7 ? 100 : this.zoom < 2.2 ? 50 : 10;
+      const minorStep = majorStep / 5;
+
+      // Minor grid
+      if (minorStep * this.zoom >= 6) {
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = 0; x <= machine.bedWidth; x += minorStep) {
+          const sx = this.worldToScreen(x, 0).x;
+          ctx.moveTo(sx, bedY); ctx.lineTo(sx, bedY + bedH);
+        }
+        for (let y = 0; y <= machine.bedHeight; y += minorStep) {
+          const sy = this.worldToScreen(0, y).y;
+          ctx.moveTo(bedX, sy); ctx.lineTo(bedX + bedW, sy);
+        }
+        ctx.stroke();
+      }
+
+      // Major grid
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = 0; x <= machine.bedWidth; x += majorStep) {
+        const sx = this.worldToScreen(x, 0).x;
+        ctx.moveTo(sx, bedY); ctx.lineTo(sx, bedY + bedH);
+      }
+      for (let y = 0; y <= machine.bedHeight; y += majorStep) {
+        const sy = this.worldToScreen(0, y).y;
+        ctx.moveTo(bedX, sy); ctx.lineTo(bedX + bedW, sy);
+      }
+      ctx.stroke();
+    }
+
+    // Bed border
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bedX, bedY, bedW, bedH);
+
+    // Machine Home Origin Marker (0,0)
+    const homePos = machine.originCorner === 'top-left'
+      ? this.worldToScreen(0, machine.bedHeight)
+      : this.worldToScreen(0, 0);
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(homePos.x - 8, homePos.y); ctx.lineTo(homePos.x + 8, homePos.y);
+    ctx.moveTo(homePos.x, homePos.y - 8); ctx.lineTo(homePos.x, homePos.y + 8);
+    ctx.stroke();
+
+    // Render Objects
+    const selectedSet = new Set(editor.selectedIds);
+    for (const obj of objects) {
+      const layer = layers[obj.layerId];
+      if (!layer || !layer.show) continue;
+      this._renderObject(ctx, obj, layer, selectedSet.has(obj.id));
+    }
+
+    // Draft Shape Preview
+    if (this.draftShape && this.draftShape.w > 0.1) {
+      const layer = layers[this.draftShape.layerId] || layers.C00;
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      this._renderObject(ctx, this.draftShape, layer, false);
+      ctx.restore();
+    }
+
+    // Active Polyline Preview
+    if (this.mode === 'polyline' && this.polyPoints.length) {
+      const layer = layers[editor.activeLayerId] || layers.C00;
+      ctx.save();
+      ctx.strokeStyle = layer.color;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      const p0 = this.worldToScreen(this.polyPoints[0].x, this.polyPoints[0].y);
+      ctx.moveTo(p0.x, p0.y);
+      for (let i = 1; i < this.polyPoints.length; i++) {
+        const pi = this.worldToScreen(this.polyPoints[i].x, this.polyPoints[i].y);
+        ctx.lineTo(pi.x, pi.y);
+      }
+      const cur = this.worldToScreen(this.snap(this.curWorld.x), this.snap(this.curWorld.y));
+      ctx.lineTo(cur.x, cur.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Selection Bounding Box & Handles (or Node Editor Vertex Handles!)
+    const selObjs = store.getSelectedObjects();
+    if (selObjs.length === 1 && editor.tool === 'node' && selObjs[0].type !== 'image') {
+      const obj = selObjs[0];
+      const polys = getWorldPolylines(obj);
+      ctx.save();
+      for (let spIdx = 0; spIdx < polys.length; spIdx++) {
+        const poly = polys[spIdx];
+        const pts = poly.points;
+        const count = poly.closed ? pts.length : pts.length - 1;
+
+        // Midpoint (+) insert handles
+        for (let i = 0; i < count; i++) {
+          const a = pts[i], b = pts[(i + 1) % pts.length];
+          const aS = this.worldToScreen(a.x, a.y);
+          const bS = this.worldToScreen(b.x, b.y);
+          if (Math.hypot(bS.x - aS.x, bS.y - aS.y) < 18) continue;
+          const mx = (aS.x + bS.x) / 2, my = (aS.y + bS.y) / 2;
+          ctx.fillStyle = 'rgba(34, 197, 94, 0.85)';
+          ctx.beginPath();
+          ctx.arc(mx, my, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Vertex handles
+        for (let ptIdx = 0; ptIdx < pts.length; ptIdx++) {
+          const ps = this.worldToScreen(pts[ptIdx].x, pts[ptIdx].y);
+          const isCur = this.selectedNode &&
+            this.selectedNode.objId === obj.id &&
+            this.selectedNode.spIdx === spIdx &&
+            this.selectedNode.ptIdx === ptIdx;
+          ctx.fillStyle = isCur ? '#f97316' : '#0f172a';
+          ctx.strokeStyle = isCur ? '#ffffff' : '#38bdf8';
+          ctx.lineWidth = 1.6;
+          ctx.fillRect(ps.x - 4, ps.y - 4, 8, 8);
+          ctx.strokeRect(ps.x - 4, ps.y - 4, 8, 8);
+        }
+      }
+      ctx.restore();
+    } else if (selObjs.length) {
+      const b = getCombinedBounds(selObjs);
+      if (b) {
+        const tl = this.worldToScreen(b.minX, b.maxY);
+        const br = this.worldToScreen(b.maxX, b.minY);
+        ctx.save();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+        ctx.setLineDash([]);
+
+        // Line to rotation handle
+        const mx = (tl.x + br.x) / 2;
+        ctx.beginPath();
+        ctx.moveTo(mx, tl.y);
+        ctx.lineTo(mx, tl.y - 24);
+        ctx.stroke();
+
+        const handles = this._getSelectionHandles(b);
+        for (const h of handles) {
+          ctx.fillStyle = h.id === 'rot' ? '#f97316' : '#0f172a';
+          ctx.strokeStyle = h.id === 'rot' ? '#fff' : '#38bdf8';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          if (h.id === 'rot') {
+            ctx.arc(h.x, h.y, 5, 0, Math.PI * 2);
+          } else {
+            ctx.rect(h.x - 4, h.y - 4, 8, 8);
+          }
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    // Marquee Selection Box (LightBurn style: Left->Right = Red solid Enclosing, Right->Left = Green dashed Crossing)
+    if (this.mode === 'marquee' && this.marqueeEnd) {
+      const p1 = this.worldToScreen(this.dragStartWorld.x, this.dragStartWorld.y);
+      const p2 = this.worldToScreen(this.marqueeEnd.x, this.marqueeEnd.y);
+      const isCrossing = this.marqueeEnd.x < this.dragStartWorld.x;
+      ctx.save();
+      if (isCrossing) {
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.14)';
+        ctx.strokeStyle = '#22c55e';
+        ctx.setLineDash([6, 4]);
+      } else {
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
+        ctx.strokeStyle = '#ef4444';
+        ctx.setLineDash([]);
+      }
+      ctx.lineWidth = 1.4;
+      ctx.fillRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y);
+      ctx.strokeRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y);
+      ctx.restore();
+    }
+
+    // Measure Tool Overlay
+    if (this.measureLine) {
+      const { x0, y0, x1, y1 } = this.measureLine;
+      const p0 = this.worldToScreen(x0, y0);
+      const p1 = this.worldToScreen(x1, y1);
+      const d = Math.hypot(x1 - x0, y1 - y0);
+      const ang = (Math.atan2(y1 - y0, x1 - x0) * 180) / Math.PI;
+      ctx.save();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+      const label = `${d.toFixed(2)} mm  (ΔX ${(x1 - x0).toFixed(1)}, ΔY ${(y1 - y0).toFixed(1)}, ${ang.toFixed(1)}°)`;
+      const mx = (p0.x + p1.x) / 2, my = (p0.y + p1.y) / 2 - 12;
+      ctx.font = '12px monospace';
+      const tw = ctx.measureText(label).width + 12;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.fillRect(mx - tw / 2, my - 13, tw, 20);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.strokeRect(mx - tw / 2, my - 13, tw, 20);
+      ctx.fillStyle = '#fbbf24';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, mx, my + 1);
+      ctx.restore();
+    }
+
+    // Print & Cut Tile Boundaries Overlay
+    if (this.tileOverlay && this.tileOverlay.tiles?.length) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([8, 5]);
+      ctx.font = 'bold 12px monospace';
+      for (const t of this.tileOverlay.tiles) {
+        const tl = this.worldToScreen(t.rect.minX, t.rect.maxY);
+        const br = this.worldToScreen(t.rect.maxX, t.rect.minY);
+        ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.9)';
+        ctx.fillText(`Seg ${t.index} (R${t.row}C${t.col})`, tl.x + 8, tl.y + 18);
+        for (const mk of t.marks) {
+          const mp = this.worldToScreen(mk.x, mk.y);
+          ctx.beginPath();
+          ctx.arc(mp.x, mp.y, 6, 0, Math.PI * 2);
+          ctx.moveTo(mp.x - 10, mp.y); ctx.lineTo(mp.x + 10, mp.y);
+          ctx.moveTo(mp.x, mp.y - 10); ctx.lineTo(mp.x, mp.y + 10);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Live Laser Head Position Crosshair (when connected)
+    if (laser.connected) {
+      const lx = laser.wpos.x;
+      const ly = machine.originCorner === 'top-left' ? (machine.bedHeight - laser.wpos.y) : laser.wpos.y;
+      const lp = this.worldToScreen(lx, ly);
+      ctx.save();
+      ctx.strokeStyle = laser.firing ? '#f97316' : '#22c55e';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(lp.x, lp.y, 7, 0, Math.PI * 2);
+      ctx.moveTo(lp.x - 13, lp.y); ctx.lineTo(lp.x + 13, lp.y);
+      ctx.moveTo(lp.x, lp.y - 13); ctx.lineTo(lp.x, lp.y + 13);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Draw Top & Left Millimeter Rulers
+    this._renderRulers(ctx, w, h, machine);
+  }
+
+  _renderObject(ctx, obj, layer, isSelected) {
+    if (obj.type === 'image') {
+      const prev = this._getRasterPreviewCanvas(obj, layer);
+      const center = this.worldToScreen(obj.cx, obj.cy);
+      const pw = obj.w * this.zoom;
+      const ph = obj.h * this.zoom;
+      ctx.save();
+      ctx.translate(center.x, center.y);
+      ctx.rotate(-((obj.rotation || 0) * Math.PI) / 180);
+      if (prev) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(prev, -pw / 2, -ph / 2, pw, ph);
+      } else if (obj._imgEl) {
+        ctx.drawImage(obj._imgEl, -pw / 2, -ph / 2, pw, ph);
+      }
+      ctx.strokeStyle = isSelected ? '#38bdf8' : layer.color;
+      ctx.lineWidth = isSelected ? 1.8 : 1;
+      ctx.strokeRect(-pw / 2, -ph / 2, pw, ph);
+      ctx.restore();
+      return;
+    }
+
+    const polys = getWorldPolylines(obj);
+    if (!polys.length) return;
+
+    ctx.save();
+    ctx.strokeStyle = isSelected ? '#60a5fa' : layer.color;
+    ctx.lineWidth = isSelected ? 2.2 : 1.5;
+    if (layer.isTool) ctx.setLineDash([6, 4]);
+
+    const showFill = (layer.mode === 'fill' || layer.mode === 'fill+line') && !layer.isTool;
+
+    ctx.beginPath();
+    for (const sp of polys) {
+      if (sp.points.length < 2) continue;
+      const p0 = this.worldToScreen(sp.points[0].x, sp.points[0].y);
+      ctx.moveTo(p0.x, p0.y);
+      for (let i = 1; i < sp.points.length; i++) {
+        const pi = this.worldToScreen(sp.points[i].x, sp.points[i].y);
+        ctx.lineTo(pi.x, pi.y);
+      }
+      if (sp.closed) ctx.closePath();
+    }
+
+    if (showFill) {
+      ctx.fillStyle = this._hexWithAlpha(layer.color, 0.28);
+      ctx.fill('evenodd');
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  _hexWithAlpha(hex, alpha) {
+    if (!hex || !hex.startsWith('#') || hex.length < 7) return `rgba(255,255,255,${alpha})`;
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+
+  _renderRulers(ctx, w, h, machine) {
+    ctx.fillStyle = '#0d1117';
+    ctx.fillRect(0, 0, w, RULER_SIZE);
+    ctx.fillRect(0, 0, RULER_SIZE, h);
+
+    ctx.strokeStyle = '#2d3748';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(RULER_SIZE, RULER_SIZE); ctx.lineTo(w, RULER_SIZE);
+    ctx.moveTo(RULER_SIZE, RULER_SIZE); ctx.lineTo(RULER_SIZE, h);
+    ctx.stroke();
+
+    const steps = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500];
+    const step = steps.find(s => s * this.zoom >= 46) || 500;
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '10px monospace';
+
+    // Horizontal ruler
+    const minWx = Math.floor(this.screenToWorld(RULER_SIZE, 0).x / step) * step;
+    const maxWx = Math.ceil(this.screenToWorld(w, 0).x / step) * step;
+    ctx.textAlign = 'left';
+    for (let x = minWx; x <= maxWx; x += step) {
+      const sx = this.worldToScreen(x, 0).x;
+      if (sx < RULER_SIZE) continue;
+      ctx.beginPath();
+      ctx.moveTo(sx, RULER_SIZE - 8); ctx.lineTo(sx, RULER_SIZE);
+      ctx.stroke();
+      ctx.fillText(String(x), sx + 3, 12);
+    }
+
+    // Vertical ruler
+    const minWy = Math.floor(this.screenToWorld(0, h).y / step) * step;
+    const maxWy = Math.ceil(this.screenToWorld(0, RULER_SIZE).y / step) * step;
+    for (let y = minWy; y <= maxWy; y += step) {
+      const sy = this.worldToScreen(0, y).y;
+      if (sy < RULER_SIZE) continue;
+      const dispY = machine.originCorner === 'top-left' ? (machine.bedHeight - y) : y;
+      ctx.beginPath();
+      ctx.moveTo(RULER_SIZE - 8, sy); ctx.lineTo(RULER_SIZE, sy);
+      ctx.stroke();
+      ctx.save();
+      ctx.translate(12, sy - 3);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText(String(Math.round(dispY)), 0, 0);
+      ctx.restore();
+    }
+
+    // Corner mm badge
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, 0, RULER_SIZE, RULER_SIZE);
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('mm', RULER_SIZE / 2, 15);
+  }
+}

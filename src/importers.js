@@ -1,0 +1,987 @@
+// Importers: SVG (full paths/transforms/units), DXF (with bulge arcs & B-splines), and Raster Images (with Dithering)
+import { LAYER_PALETTE } from './state.js';
+import { createPathObjectFromWorldSubpaths } from './geometry.js';
+
+// ---------- Color Matching to LightBurn Layer Palette ----------
+function parseHexOrRgb(str) {
+  if (!str || str === 'none' || str === 'transparent') return null;
+  str = str.trim().toLowerCase();
+  const named = {
+    black: [0,0,0], white: [255,255,255], red: [255,0,0], blue: [0,0,255],
+    green: [0,128,0], lime: [0,255,0], orange: [255,165,0], purple: [128,0,128],
+    cyan: [0,255,255], magenta: [255,0,255], yellow: [255,255,0], gray: [128,128,128],
+  };
+  if (named[str]) return named[str];
+  if (str.startsWith('#')) {
+    const hex = str.slice(1);
+    if (hex.length === 3) {
+      return [parseInt(hex[0]+hex[0],16), parseInt(hex[1]+hex[1],16), parseInt(hex[2]+hex[2],16)];
+    }
+    if (hex.length >= 6) {
+      return [parseInt(hex.slice(0,2),16), parseInt(hex.slice(2,4),16), parseInt(hex.slice(4,6),16)];
+    }
+  }
+  const m = str.match(/rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+  if (m) return [+m[1], +m[2], +m[3]];
+  return null;
+}
+
+function matchLayerColor(rgb) {
+  if (!rgb) return 'C00';
+  // Near-black or near-white -> C00
+  if ((rgb[0] < 40 && rgb[1] < 40 && rgb[2] < 40) || (rgb[0] > 230 && rgb[1] > 230 && rgb[2] > 230)) {
+    return 'C00';
+  }
+  let bestId = 'C00';
+  let bestDist = Infinity;
+  for (const p of LAYER_PALETTE) {
+    if (p.isTool || p.id === 'C00') continue;
+    const prgb = parseHexOrRgb(p.color);
+    if (!prgb) continue;
+    const d = (rgb[0]-prgb[0])**2 + (rgb[1]-prgb[1])**2 + (rgb[2]-prgb[2])**2;
+    if (d < bestDist) {
+      bestDist = d;
+      bestId = p.id;
+    }
+  }
+  return bestId;
+}
+
+// ---------- 2D Affine Matrix Helpers [a, b, c, d, e, f] ----------
+const MAT_ID = [1, 0, 0, 1, 0, 0];
+
+function matMul(m1, m2) {
+  return [
+    m1[0]*m2[0] + m1[2]*m2[1],
+    m1[1]*m2[0] + m1[3]*m2[1],
+    m1[0]*m2[2] + m1[2]*m2[3],
+    m1[1]*m2[2] + m1[3]*m2[3],
+    m1[0]*m2[4] + m1[2]*m2[5] + m1[4],
+    m1[1]*m2[4] + m1[3]*m2[5] + m1[5],
+  ];
+}
+
+function matApply(m, x, y) {
+  return { x: m[0]*x + m[2]*y + m[4], y: m[1]*x + m[3]*y + m[5] };
+}
+
+function parseSvgTransform(str) {
+  if (!str) return MAT_ID;
+  let m = MAT_ID;
+  const regex = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]+)\)/gi;
+  let match;
+  while ((match = regex.exec(str)) !== null) {
+    const fn = match[1].toLowerCase();
+    const args = match[2].trim().split(/[\s,]+/).map(Number);
+    let t = MAT_ID;
+    if (fn === 'matrix' && args.length >= 6) {
+      t = args.slice(0, 6);
+    } else if (fn === 'translate') {
+      t = [1, 0, 0, 1, args[0] || 0, args[1] || 0];
+    } else if (fn === 'scale') {
+      const sx = args[0] ?? 1;
+      const sy = args[1] ?? sx;
+      t = [sx, 0, 0, sy, 0, 0];
+    } else if (fn === 'rotate') {
+      const a = (args[0] || 0) * Math.PI / 180;
+      const c = Math.cos(a), s = Math.sin(a);
+      if (args.length >= 3) {
+        const cx = args[1], cy = args[2];
+        t = matMul(matMul([1,0,0,1,cx,cy], [c,s,-s,c,0,0]), [1,0,0,1,-cx,-cy]);
+      } else {
+        t = [c, s, -s, c, 0, 0];
+      }
+    } else if (fn === 'skewx') {
+      t = [1, 0, Math.tan((args[0] || 0) * Math.PI / 180), 1, 0, 0];
+    } else if (fn === 'skewy') {
+      t = [1, Math.tan((args[0] || 0) * Math.PI / 180), 0, 1, 0, 0];
+    }
+    m = matMul(m, t);
+  }
+  return m;
+}
+
+function parseSvgLengthMm(val, fallback = null) {
+  if (!val) return fallback;
+  const m = String(val).trim().match(/^([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*([a-z%]*)$/i);
+  if (!m) return fallback;
+  const num = parseFloat(m[1]);
+  const unit = (m[2] || 'px').toLowerCase();
+  if (unit === 'mm') return num;
+  if (unit === 'cm') return num * 10;
+  if (unit === 'in') return num * 25.4;
+  if (unit === 'pt') return num * (25.4 / 72);
+  if (unit === 'pc') return num * (25.4 / 6);
+  if (unit === 'px' || unit === '') return num * (25.4 / 96);
+  return fallback;
+}
+
+// ---------- SVG Path Parser (Full Spec M/L/H/V/C/S/Q/T/A/Z) ----------
+function sampleCubic(x0, y0, x1, y1, x2, y2, x3, y3, steps = 16) {
+  const pts = [];
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, mt = 1 - t;
+    pts.push({
+      x: mt*mt*mt*x0 + 3*mt*mt*t*x1 + 3*mt*t*t*x2 + t*t*t*x3,
+      y: mt*mt*mt*y0 + 3*mt*mt*t*y1 + 3*mt*t*t*y2 + t*t*t*y3,
+    });
+  }
+  return pts;
+}
+
+function sampleQuad(x0, y0, x1, y1, x2, y2, steps = 12) {
+  const pts = [];
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, mt = 1 - t;
+    pts.push({
+      x: mt*mt*x0 + 2*mt*t*x1 + t*t*x2,
+      y: mt*mt*y0 + 2*mt*t*y1 + t*t*y2,
+    });
+  }
+  return pts;
+}
+
+function sampleSvgArc(x1, y1, rx, ry, phiDeg, largeArc, sweep, x2, y2) {
+  if (Math.hypot(x2 - x1, y2 - y1) < 1e-6) return [];
+  rx = Math.abs(rx);
+  ry = Math.abs(ry);
+  if (rx < 1e-6 || ry < 1e-6) return [{ x: x2, y: y2 }];
+
+  const phi = (phiDeg * Math.PI) / 180;
+  const cosPhi = Math.cos(phi), sinPhi = Math.sin(phi);
+  const dx2 = (x1 - x2) / 2, dy2 = (y1 - y2) / 2;
+  const x1p = cosPhi * dx2 + sinPhi * dy2;
+  const y1p = -sinPhi * dx2 + cosPhi * dy2;
+
+  let rx2 = rx * rx, ry2 = ry * ry;
+  const x1p2 = x1p * x1p, y1p2 = y1p * y1p;
+  const lambda = x1p2 / rx2 + y1p2 / ry2;
+  if (lambda > 1) {
+    const s = Math.sqrt(lambda);
+    rx *= s; ry *= s;
+    rx2 = rx * rx; ry2 = ry * ry;
+  }
+
+  const num = Math.max(0, rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2);
+  const den = rx2 * y1p2 + ry2 * x1p2;
+  const coef = (largeArc === sweep ? -1 : 1) * Math.sqrt(den > 1e-12 ? num / den : 0);
+  const cxp = coef * ((rx * y1p) / ry);
+  const cyp = coef * (-(ry * x1p) / rx);
+
+  const cx = cosPhi * cxp - sinPhi * cyp + (x1 + x2) / 2;
+  const cy = sinPhi * cxp + cosPhi * cyp + (y1 + y2) / 2;
+
+  const angle = (ux, uy, vx, vy) => {
+    const dot = ux * vx + uy * vy;
+    const len = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+    let a = Math.acos(Math.max(-1, Math.min(1, dot / (len || 1))));
+    if (ux * vy - uy * vx < 0) a = -a;
+    return a;
+  };
+
+  const theta1 = angle(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+  let dTheta = angle((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+  if (!sweep && dTheta > 0) dTheta -= 2 * Math.PI;
+  if (sweep && dTheta < 0) dTheta += 2 * Math.PI;
+
+  const steps = Math.max(8, Math.ceil((Math.abs(dTheta) / (Math.PI * 2)) * 48));
+  const pts = [];
+  for (let i = 1; i <= steps; i++) {
+    const t = theta1 + (dTheta * i) / steps;
+    const ct = Math.cos(t), st = Math.sin(t);
+    pts.push({
+      x: cosPhi * rx * ct - sinPhi * ry * st + cx,
+      y: sinPhi * rx * ct + cosPhi * ry * st + cy,
+    });
+  }
+  return pts;
+}
+
+function parseSvgPathData(d) {
+  const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g);
+  if (!tokens) return [];
+
+  const subpaths = [];
+  let curPts = null;
+  let cx = 0, cy = 0, sx = 0, sy = 0;
+  let lastCmd = '', lastCtrlX = 0, lastCtrlY = 0;
+  let i = 0;
+  const nextNum = () => parseFloat(tokens[i++]);
+  const isCmd = t => /^[a-zA-Z]$/.test(t);
+
+  let cmd = '';
+  while (i < tokens.length) {
+    if (isCmd(tokens[i])) {
+      cmd = tokens[i++];
+    } else if (!cmd) {
+      i++;
+      continue;
+    }
+
+    const rel = cmd === cmd.toLowerCase();
+    const C = cmd.toUpperCase();
+
+    if (C === 'M') {
+      const x = nextNum() + (rel ? cx : 0);
+      const y = nextNum() + (rel ? cy : 0);
+      if (curPts && curPts.points.length >= 2) subpaths.push(curPts);
+      curPts = { points: [{ x, y }], closed: false };
+      cx = sx = x; cy = sy = y;
+      lastCmd = C;
+      cmd = rel ? 'l' : 'L';
+    } else if (C === 'L') {
+      const x = nextNum() + (rel ? cx : 0);
+      const y = nextNum() + (rel ? cy : 0);
+      if (!curPts) curPts = { points: [{ x: cx, y: cy }], closed: false };
+      curPts.points.push({ x, y });
+      cx = x; cy = y;
+      lastCmd = C;
+    } else if (C === 'H') {
+      const x = nextNum() + (rel ? cx : 0);
+      if (!curPts) curPts = { points: [{ x: cx, y: cy }], closed: false };
+      curPts.points.push({ x, y: cy });
+      cx = x;
+      lastCmd = C;
+    } else if (C === 'V') {
+      const y = nextNum() + (rel ? cy : 0);
+      if (!curPts) curPts = { points: [{ x: cx, y: cy }], closed: false };
+      curPts.points.push({ x: cx, y });
+      cy = y;
+      lastCmd = C;
+    } else if (C === 'C') {
+      const x1 = nextNum() + (rel ? cx : 0), y1 = nextNum() + (rel ? cy : 0);
+      const x2 = nextNum() + (rel ? cx : 0), y2 = nextNum() + (rel ? cy : 0);
+      const x = nextNum() + (rel ? cx : 0), y = nextNum() + (rel ? cy : 0);
+      if (!curPts) curPts = { points: [{ x: cx, y: cy }], closed: false };
+      curPts.points.push(...sampleCubic(cx, cy, x1, y1, x2, y2, x, y, 16));
+      lastCtrlX = x2; lastCtrlY = y2;
+      cx = x; cy = y;
+      lastCmd = C;
+    } else if (C === 'S') {
+      const x1 = (lastCmd === 'C' || lastCmd === 'S') ? 2 * cx - lastCtrlX : cx;
+      const y1 = (lastCmd === 'C' || lastCmd === 'S') ? 2 * cy - lastCtrlY : cy;
+      const x2 = nextNum() + (rel ? cx : 0), y2 = nextNum() + (rel ? cy : 0);
+      const x = nextNum() + (rel ? cx : 0), y = nextNum() + (rel ? cy : 0);
+      if (!curPts) curPts = { points: [{ x: cx, y: cy }], closed: false };
+      curPts.points.push(...sampleCubic(cx, cy, x1, y1, x2, y2, x, y, 16));
+      lastCtrlX = x2; lastCtrlY = y2;
+      cx = x; cy = y;
+      lastCmd = C;
+    } else if (C === 'Q') {
+      const x1 = nextNum() + (rel ? cx : 0), y1 = nextNum() + (rel ? cy : 0);
+      const x = nextNum() + (rel ? cx : 0), y = nextNum() + (rel ? cy : 0);
+      if (!curPts) curPts = { points: [{ x: cx, y: cy }], closed: false };
+      curPts.points.push(...sampleQuad(cx, cy, x1, y1, x, y, 12));
+      lastCtrlX = x1; lastCtrlY = y1;
+      cx = x; cy = y;
+      lastCmd = C;
+    } else if (C === 'T') {
+      const x1 = (lastCmd === 'Q' || lastCmd === 'T') ? 2 * cx - lastCtrlX : cx;
+      const y1 = (lastCmd === 'Q' || lastCmd === 'T') ? 2 * cy - lastCtrlY : cy;
+      const x = nextNum() + (rel ? cx : 0), y = nextNum() + (rel ? cy : 0);
+      if (!curPts) curPts = { points: [{ x: cx, y: cy }], closed: false };
+      curPts.points.push(...sampleQuad(cx, cy, x1, y1, x, y, 12));
+      lastCtrlX = x1; lastCtrlY = y1;
+      cx = x; cy = y;
+      lastCmd = C;
+    } else if (C === 'A') {
+      const rx = nextNum(), ry = nextNum(), rot = nextNum();
+      const laf = nextNum(), sf = nextNum();
+      const x = nextNum() + (rel ? cx : 0), y = nextNum() + (rel ? cy : 0);
+      if (!curPts) curPts = { points: [{ x: cx, y: cy }], closed: false };
+      curPts.points.push(...sampleSvgArc(cx, cy, rx, ry, rot, laf !== 0, sf !== 0, x, y));
+      cx = x; cy = y;
+      lastCmd = C;
+    } else if (C === 'Z') {
+      if (curPts) {
+        curPts.closed = true;
+        if (curPts.points.length >= 2) subpaths.push(curPts);
+        curPts = null;
+      }
+      cx = sx; cy = sy;
+      lastCmd = C;
+      cmd = '';
+    } else {
+      break;
+    }
+  }
+  if (curPts && curPts.points.length >= 2) subpaths.push(curPts);
+  return subpaths;
+}
+
+export function importSVG(svgText, { bedWidth = 400, bedHeight = 400, fileName = 'SVG' } = {}) {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(svgText, 'image/svg+xml');
+  const svg = doc.querySelector('svg');
+  if (!svg) throw new Error('Fisierul SVG nu este valid.');
+
+  const vbAttr = svg.getAttribute('viewBox');
+  let vb = null;
+  if (vbAttr) {
+    const nums = vbAttr.trim().split(/[\s,]+/).map(Number);
+    if (nums.length === 4 && nums[2] > 0 && nums[3] > 0) {
+      vb = { x: nums[0], y: nums[1], w: nums[2], h: nums[3] };
+    }
+  }
+
+  const widthMm = parseSvgLengthMm(svg.getAttribute('width'), vb ? vb.w * (25.4 / 96) : 100);
+  const heightMm = parseSvgLengthMm(svg.getAttribute('height'), vb ? vb.h * (25.4 / 96) : 100);
+
+  // Build root scale matrix from SVG user units to mm
+  let rootMat = MAT_ID;
+  if (vb) {
+    const sx = widthMm / vb.w;
+    const sy = heightMm / vb.h;
+    rootMat = [sx, 0, 0, sy, -vb.x * sx, -vb.y * sy];
+  } else {
+    const pxToMm = 25.4 / 96;
+    rootMat = [pxToMm, 0, 0, pxToMm, 0, 0];
+  }
+
+  // Group subpaths by matched layerId so each color imports onto its own layer
+  const byLayer = new Map();
+  const addSubpaths = (layerId, sps, mat) => {
+    if (!sps.length) return;
+    if (!byLayer.has(layerId)) byLayer.set(layerId, []);
+    const arr = byLayer.get(layerId);
+    for (const sp of sps) {
+      arr.push({
+        closed: sp.closed,
+        points: sp.points.map(p => matApply(mat, p.x, p.y)),
+      });
+    }
+  };
+
+  function getStrokeLayer(el, inheritedColor) {
+    const style = el.getAttribute('style') || '';
+    const strokeStyle = (style.match(/stroke\s*:\s*([^;]+)/i) || [])[1];
+    const fillStyle = (style.match(/fill\s*:\s*([^;]+)/i) || [])[1];
+    const stroke = strokeStyle || el.getAttribute('stroke');
+    const fill = fillStyle || el.getAttribute('fill');
+    const rgb = parseHexOrRgb(stroke) || parseHexOrRgb(fill) || inheritedColor;
+    return { rgb, layerId: matchLayerColor(rgb) };
+  }
+
+  function walk(node, parentMat, parentRgb) {
+    if (node.nodeType !== 1) return;
+    const tag = node.tagName.toLowerCase();
+    if (tag === 'defs' || tag === 'clippath' || tag === 'mask' || tag === 'style' || tag === 'metadata') return;
+
+    const localMat = parseSvgTransform(node.getAttribute('transform'));
+    const mat = matMul(parentMat, localMat);
+    const { rgb, layerId } = getStrokeLayer(node, parentRgb);
+
+    if (tag === 'path') {
+      const d = node.getAttribute('d');
+      if (d) addSubpaths(layerId, parseSvgPathData(d), mat);
+    } else if (tag === 'rect') {
+      const x = parseFloat(node.getAttribute('x') || 0);
+      const y = parseFloat(node.getAttribute('y') || 0);
+      const w = parseFloat(node.getAttribute('width') || 0);
+      const h = parseFloat(node.getAttribute('height') || 0);
+      if (w > 0 && h > 0) {
+        addSubpaths(layerId, [{
+          closed: true,
+          points: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }],
+        }], mat);
+      }
+    } else if (tag === 'circle') {
+      const cx = parseFloat(node.getAttribute('cx') || 0);
+      const cy = parseFloat(node.getAttribute('cy') || 0);
+      const r = parseFloat(node.getAttribute('r') || 0);
+      if (r > 0) {
+        const pts = [];
+        for (let i = 0; i < 64; i++) {
+          const a = (i / 64) * Math.PI * 2;
+          pts.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+        }
+        addSubpaths(layerId, [{ closed: true, points: pts }], mat);
+      }
+    } else if (tag === 'ellipse') {
+      const cx = parseFloat(node.getAttribute('cx') || 0);
+      const cy = parseFloat(node.getAttribute('cy') || 0);
+      const rx = parseFloat(node.getAttribute('rx') || 0);
+      const ry = parseFloat(node.getAttribute('ry') || 0);
+      if (rx > 0 && ry > 0) {
+        const pts = [];
+        for (let i = 0; i < 64; i++) {
+          const a = (i / 64) * Math.PI * 2;
+          pts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
+        }
+        addSubpaths(layerId, [{ closed: true, points: pts }], mat);
+      }
+    } else if (tag === 'line') {
+      const x1 = parseFloat(node.getAttribute('x1') || 0);
+      const y1 = parseFloat(node.getAttribute('y1') || 0);
+      const x2 = parseFloat(node.getAttribute('x2') || 0);
+      const y2 = parseFloat(node.getAttribute('y2') || 0);
+      addSubpaths(layerId, [{ closed: false, points: [{ x: x1, y: y1 }, { x: x2, y: y2 }] }], mat);
+    } else if (tag === 'polyline' || tag === 'polygon') {
+      const nums = (node.getAttribute('points') || '').trim().split(/[\s,]+/).map(Number);
+      const pts = [];
+      for (let i = 0; i + 1 < nums.length; i += 2) {
+        pts.push({ x: nums[i], y: nums[i + 1] });
+      }
+      if (pts.length >= 2) {
+        addSubpaths(layerId, [{ closed: tag === 'polygon', points: pts }], mat);
+      }
+    }
+
+    for (const child of node.children) {
+      walk(child, mat, rgb);
+    }
+  }
+
+  walk(svg, rootMat, null);
+
+  // Flip Y (SVG is Y-down, LaserBurn/GRBL is Y-up) and center nicely on bed if out of bounds
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const sps of byLayer.values()) {
+    for (const sp of sps) {
+      for (const p of sp.points) {
+        p.y = -p.y;
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+    }
+  }
+
+  if (!isFinite(minX)) return [];
+
+  const totalW = maxX - minX;
+  const totalH = maxY - minY;
+  const shiftX = (bedWidth - totalW) / 2 - minX;
+  const shiftY = (bedHeight - totalH) / 2 - minY;
+
+  const objects = [];
+  for (const [layerId, sps] of byLayer.entries()) {
+    const shifted = sps.map(sp => ({
+      closed: sp.closed,
+      points: sp.points.map(p => ({ x: p.x + shiftX, y: p.y + shiftY })),
+    }));
+    const obj = createPathObjectFromWorldSubpaths(shifted, {
+      name: `${fileName} (${layerId})`,
+      layerId,
+    });
+    if (obj) objects.push(obj);
+  }
+  return objects;
+}
+
+// ---------- DXF Importer (LINE, LWPOLYLINE+Bulge, POLYLINE, CIRCLE, ARC, ELLIPSE, SPLINE, BLOCK/INSERT) ----------
+const ACI_TO_LAYER = {
+  1: 'C02', // Red
+  2: 'C08', // Yellow/Gold
+  3: 'C03', // Green
+  4: 'C06', // Cyan
+  5: 'C01', // Blue
+  6: 'C07', // Magenta
+  7: 'C00', // Black/White
+  30: 'C04', // Orange
+};
+
+function tessellateBulge(p1, p2, bulge) {
+  if (!bulge || Math.abs(bulge) < 1e-6) return [p2];
+  const dx = p2.x - p1.x, dy = p2.y - p1.y;
+  const chord = Math.hypot(dx, dy);
+  if (chord < 1e-6) return [p2];
+  const theta = 4 * Math.atan(bulge);
+  const radius = Math.abs((chord / 2) / Math.sin(theta / 2));
+  const sagitta = Math.abs(bulge) * (chord / 2);
+  const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+  const perpLen = Math.sqrt(Math.max(0, radius * radius - (chord / 2) * (chord / 2)));
+  const ux = -dy / chord, uy = dx / chord;
+  const sign = bulge > 0 ? (Math.abs(theta) <= Math.PI ? 1 : -1) : (Math.abs(theta) <= Math.PI ? -1 : 1);
+  const cx = mx + ux * perpLen * sign;
+  const cy = my + uy * perpLen * sign;
+
+  const a1 = Math.atan2(p1.y - cy, p1.x - cx);
+  const steps = Math.max(4, Math.ceil((Math.abs(theta) / (Math.PI * 2)) * 48));
+  const pts = [];
+  for (let i = 1; i <= steps; i++) {
+    const a = a1 + (theta * i) / steps;
+    pts.push({ x: cx + Math.cos(a) * radius, y: cy + Math.sin(a) * radius });
+  }
+  return pts;
+}
+
+function evaluateBSpline(degree, knots, controlPoints, samples = 48) {
+  const n = controlPoints.length - 1;
+  if (n < 1) return [];
+  const p = Math.min(degree || 3, n);
+  let U = knots && knots.length === n + p + 2 ? knots : null;
+  if (!U) {
+    // Clamped uniform knot vector fallback
+    U = [];
+    for (let i = 0; i <= n + p + 1; i++) {
+      if (i <= p) U.push(0);
+      else if (i >= n + 1) U.push(1);
+      else U.push((i - p) / (n + 1 - p));
+    }
+  }
+  const tMin = U[p], tMax = U[n + 1];
+  if (tMax - tMin < 1e-9) return controlPoints;
+
+  function basis(i, k, t) {
+    if (k === 0) {
+      return (t >= U[i] && t < U[i + 1]) || (t === tMax && t >= U[i] && t <= U[i + 1] && i === n) ? 1 : 0;
+    }
+    let val = 0;
+    const d1 = U[i + k] - U[i];
+    if (d1 > 1e-9) val += ((t - U[i]) / d1) * basis(i, k - 1, t);
+    const d2 = U[i + k + 1] - U[i + 1];
+    if (d2 > 1e-9) val += ((U[i + k + 1] - t) / d2) * basis(i + 1, k - 1, t);
+    return val;
+  }
+
+  const totalSteps = Math.max(samples, controlPoints.length * 8);
+  const pts = [];
+  for (let s = 0; s <= totalSteps; s++) {
+    const t = tMin + ((tMax - tMin) * s) / totalSteps;
+    let x = 0, y = 0, wSum = 0;
+    for (let i = 0; i <= n; i++) {
+      const b = basis(i, p, t);
+      if (b > 0) {
+        x += b * controlPoints[i].x;
+        y += b * controlPoints[i].y;
+        wSum += b;
+      }
+    }
+    if (wSum > 1e-6) pts.push({ x: x / wSum, y: y / wSum });
+  }
+  return pts;
+}
+
+export function importDXF(dxfText, { bedWidth = 400, bedHeight = 400, fileName = 'DXF' } = {}) {
+  const rawLines = dxfText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  const pairs = [];
+  for (let i = 0; i + 1 < rawLines.length; i += 2) {
+    const code = parseInt(rawLines[i].trim(), 10);
+    if (Number.isNaN(code)) continue;
+    pairs.push({ code, val: rawLines[i + 1].trim() });
+  }
+
+  // Detect units in HEADER ($INSUNITS: 1=in, 4=mm, 5=cm, 6=m)
+  let unitScale = 1.0; // mm default
+  let section = '';
+  const blocks = new Map();
+  const entities = [];
+
+  let i = 0;
+  function readEntity(startType) {
+    const e = { type: startType, color: 7, layer: '0', vertices: [], knots: [], ctrlPts: [] };
+    let curVertex = null;
+    let curCtrl = null;
+    while (i < pairs.length) {
+      const { code, val } = pairs[i];
+      if (code === 0) break;
+      i++;
+      if (code === 8) e.layer = val;
+      else if (code === 62) e.color = parseInt(val, 10);
+      else if (startType === 'LWPOLYLINE') {
+        if (code === 70) e.closed = (parseInt(val, 10) & 1) === 1;
+        else if (code === 10) {
+          curVertex = { x: parseFloat(val), y: 0, bulge: 0 };
+          e.vertices.push(curVertex);
+        } else if (code === 20 && curVertex) curVertex.y = parseFloat(val);
+        else if (code === 42 && curVertex) curVertex.bulge = parseFloat(val);
+      } else if (startType === 'SPLINE') {
+        if (code === 70) e.closed = (parseInt(val, 10) & 1) === 1;
+        else if (code === 71) e.degree = parseInt(val, 10);
+        else if (code === 40) e.knots.push(parseFloat(val));
+        else if (code === 10) {
+          curCtrl = { x: parseFloat(val), y: 0 };
+          e.ctrlPts.push(curCtrl);
+        } else if (code === 20 && curCtrl) curCtrl.y = parseFloat(val);
+      } else {
+        if (code === 2) e.blockName = val;
+        else if (code === 10) e.x1 = parseFloat(val);
+        else if (code === 20) e.y1 = parseFloat(val);
+        else if (code === 11) e.x2 = parseFloat(val);
+        else if (code === 21) e.y2 = parseFloat(val);
+        else if (code === 40) e.r = parseFloat(val);
+        else if (code === 41) e.p1 = parseFloat(val);
+        else if (code === 42) e.p2 = parseFloat(val);
+        else if (code === 50) e.a1 = parseFloat(val);
+        else if (code === 51) e.a2 = parseFloat(val);
+        else if (code === 70) e.flags = parseInt(val, 10);
+      }
+    }
+
+    // Read following VERTEX entities for legacy POLYLINE
+    if (startType === 'POLYLINE') {
+      e.closed = ((e.flags || 0) & 1) === 1;
+      while (i < pairs.length && pairs[i].code === 0) {
+        const subType = pairs[i].val;
+        if (subType === 'VERTEX') {
+          i++;
+          const v = { x: 0, y: 0, bulge: 0 };
+          while (i < pairs.length && pairs[i].code !== 0) {
+            const { code, val } = pairs[i++];
+            if (code === 10) v.x = parseFloat(val);
+            else if (code === 20) v.y = parseFloat(val);
+            else if (code === 42) v.bulge = parseFloat(val);
+          }
+          e.vertices.push(v);
+        } else if (subType === 'SEQEND') {
+          i++;
+          while (i < pairs.length && pairs[i].code !== 0) i++;
+          break;
+        } else {
+          break;
+        }
+      }
+    }
+    return e;
+  }
+
+  let curBlock = null;
+  let lastHeaderVar = '';
+
+  while (i < pairs.length) {
+    const { code, val } = pairs[i++];
+    if (code === 0 && val === 'SECTION') {
+      if (i < pairs.length && pairs[i].code === 2) {
+        section = pairs[i++].val.toUpperCase();
+      }
+      continue;
+    }
+    if (code === 0 && val === 'ENDSEC') {
+      section = '';
+      continue;
+    }
+
+    if (section === 'HEADER') {
+      if (code === 9) lastHeaderVar = val;
+      else if (lastHeaderVar === '$INSUNITS' && code === 70) {
+        const u = parseInt(val, 10);
+        if (u === 1) unitScale = 25.4;
+        else if (u === 2) unitScale = 304.8;
+        else if (u === 4) unitScale = 1.0;
+        else if (u === 5) unitScale = 10.0;
+        else if (u === 6) unitScale = 1000.0;
+      }
+    } else if (section === 'BLOCKS') {
+      if (code === 0 && val === 'BLOCK') {
+        curBlock = { name: '', entities: [] };
+        while (i < pairs.length && pairs[i].code !== 0) {
+          if (pairs[i].code === 2) curBlock.name = pairs[i].val;
+          i++;
+        }
+      } else if (code === 0 && val === 'ENDBLK') {
+        if (curBlock && curBlock.name) blocks.set(curBlock.name, curBlock.entities);
+        curBlock = null;
+      } else if (code === 0 && curBlock) {
+        curBlock.entities.push(readEntity(val));
+      }
+    } else if (section === 'ENTITIES') {
+      if (code === 0) {
+        entities.push(readEntity(val));
+      }
+    }
+  }
+
+  const byLayer = new Map();
+  const layerMapCache = new Map();
+  const getLayerId = (e) => {
+    if (ACI_TO_LAYER[e.color]) return ACI_TO_LAYER[e.color];
+    const lname = e.layer || '0';
+    if (!layerMapCache.has(lname)) {
+      const idx = layerMapCache.size % 12;
+      layerMapCache.set(lname, LAYER_PALETTE[idx].id);
+    }
+    return layerMapCache.get(lname);
+  };
+
+  const pushPath = (layerId, sp, mat) => {
+    if (!sp.points || sp.points.length < 2) return;
+    if (!byLayer.has(layerId)) byLayer.set(layerId, []);
+    byLayer.get(layerId).push({
+      closed: !!sp.closed,
+      points: sp.points.map(p => matApply(mat, p.x * unitScale, p.y * unitScale)),
+    });
+  };
+
+  function emitEntity(e, mat, depth = 0) {
+    if (depth > 8) return;
+    const lid = getLayerId(e);
+    if (e.type === 'LINE') {
+      pushPath(lid, { closed: false, points: [{ x: e.x1 || 0, y: e.y1 || 0 }, { x: e.x2 || 0, y: e.y2 || 0 }] }, mat);
+    } else if (e.type === 'LWPOLYLINE' || e.type === 'POLYLINE') {
+      const vs = e.vertices;
+      if (vs.length < 2) return;
+      const pts = [{ x: vs[0].x, y: vs[0].y }];
+      const count = e.closed ? vs.length : vs.length - 1;
+      for (let k = 0; k < count; k++) {
+        const a = vs[k];
+        const b = vs[(k + 1) % vs.length];
+        pts.push(...tessellateBulge(a, b, a.bulge));
+      }
+      if (e.closed && pts.length > 2) pts.pop();
+      pushPath(lid, { closed: !!e.closed, points: pts }, mat);
+    } else if (e.type === 'CIRCLE') {
+      const r = e.r || 0;
+      if (r <= 0) return;
+      const segs = Math.max(36, Math.min(180, Math.ceil(r * unitScale * 2)));
+      const pts = [];
+      for (let k = 0; k < segs; k++) {
+        const a = (k / segs) * Math.PI * 2;
+        pts.push({ x: (e.x1 || 0) + Math.cos(a) * r, y: (e.y1 || 0) + Math.sin(a) * r });
+      }
+      pushPath(lid, { closed: true, points: pts }, mat);
+    } else if (e.type === 'ARC') {
+      const r = e.r || 0;
+      if (r <= 0) return;
+      let a1 = (e.a1 || 0) * Math.PI / 180;
+      let a2 = (e.a2 || 0) * Math.PI / 180;
+      while (a2 <= a1) a2 += Math.PI * 2;
+      const span = a2 - a1;
+      const segs = Math.max(8, Math.ceil((span / (Math.PI * 2)) * 64));
+      const pts = [];
+      for (let k = 0; k <= segs; k++) {
+        const a = a1 + (span * k) / segs;
+        pts.push({ x: (e.x1 || 0) + Math.cos(a) * r, y: (e.y1 || 0) + Math.sin(a) * r });
+      }
+      pushPath(lid, { closed: false, points: pts }, mat);
+    } else if (e.type === 'ELLIPSE') {
+      const cx = e.x1 || 0, cy = e.y1 || 0;
+      const mx = e.x2 || 1, my = e.y2 || 0;
+      const ratio = e.r || 1;
+      const a = Math.hypot(mx, my);
+      const b = a * ratio;
+      const rot = Math.atan2(my, mx);
+      const t1 = e.p1 ?? 0;
+      const t2 = e.p2 ?? Math.PI * 2;
+      const closed = Math.abs((t2 - t1) - Math.PI * 2) < 1e-3;
+      const segs = 64;
+      const pts = [];
+      for (let k = 0; k <= (closed ? segs - 1 : segs); k++) {
+        const t = t1 + ((t2 - t1) * k) / segs;
+        const lx = Math.cos(t) * a, ly = Math.sin(t) * b;
+        pts.push({
+          x: cx + lx * Math.cos(rot) - ly * Math.sin(rot),
+          y: cy + lx * Math.sin(rot) + ly * Math.cos(rot),
+        });
+      }
+      pushPath(lid, { closed, points: pts }, mat);
+    } else if (e.type === 'SPLINE') {
+      const pts = evaluateBSpline(e.degree || 3, e.knots, e.ctrlPts);
+      if (pts.length >= 2) {
+        pushPath(lid, { closed: !!e.closed, points: pts }, mat);
+      }
+    } else if (e.type === 'INSERT' && e.blockName && blocks.has(e.blockName)) {
+      const tx = (e.x1 || 0) * unitScale;
+      const ty = (e.y1 || 0) * unitScale;
+      const sx = e.p1 ?? 1;
+      const sy = e.p2 ?? 1;
+      const ang = (e.a1 || 0) * Math.PI / 180;
+      const c = Math.cos(ang), s = Math.sin(ang);
+      const subMat = matMul(mat, [c * sx, s * sx, -s * sy, c * sy, tx, ty]);
+      for (const be of blocks.get(e.blockName)) {
+        emitEntity(be, subMat, depth + 1);
+      }
+    }
+  }
+
+  for (const e of entities) {
+    emitEntity(e, MAT_ID, 0);
+  }
+
+  // Fit inside bed if negative or outside
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const sps of byLayer.values()) {
+    for (const sp of sps) {
+      for (const p of sp.points) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+    }
+  }
+  if (!isFinite(minX)) return [];
+
+  let shiftX = 0, shiftY = 0;
+  if (minX < 0 || minY < 0 || maxX > bedWidth || maxY > bedHeight) {
+    shiftX = (bedWidth - (maxX - minX)) / 2 - minX;
+    shiftY = (bedHeight - (maxY - minY)) / 2 - minY;
+  }
+
+  const objects = [];
+  for (const [layerId, sps] of byLayer.entries()) {
+    const shifted = sps.map(sp => ({
+      closed: sp.closed,
+      points: sp.points.map(p => ({ x: p.x + shiftX, y: p.y + shiftY })),
+    }));
+    const obj = createPathObjectFromWorldSubpaths(shifted, {
+      name: `${fileName} (${layerId})`,
+      layerId,
+    });
+    if (obj) objects.push(obj);
+  }
+  return objects;
+}
+
+// ---------- Raster Image Loader & Dithering Engine ----------
+export function loadImageFile(file, { bedWidth = 400, bedHeight = 400 } = {}) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Nu am putut citi imaginea.'));
+    reader.onload = () => {
+      const dataUrl = reader.result;
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format de imagine nesuportat.'));
+      img.onload = () => {
+        // Default size: fit nicely up to 120mm while preserving exact aspect ratio
+        const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+        let w = Math.min(120, bedWidth * 0.5);
+        let h = w / aspect;
+        if (h > bedHeight * 0.5) {
+          h = bedHeight * 0.5;
+          w = h * aspect;
+        }
+        resolve({
+          type: 'image',
+          name: file.name,
+          layerId: 'C15',
+          cx: bedWidth / 2,
+          cy: bedHeight / 2,
+          w: Math.round(w * 10) / 10,
+          h: Math.round(h * 10) / 10,
+          rotation: 0,
+          flipX: false,
+          flipY: false,
+          naturalWidth: img.naturalWidth,
+          naturalHeight: img.naturalHeight,
+          dataUrl,
+          _imgEl: img,
+        });
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Converts a raster image object into a burn-intensity buffer (0 = off/white, 255 = max power/black)
+ * using the layer's DPI, brightness, contrast, gamma, invert, and dithering algorithm.
+ */
+export function processRasterImage(obj, layer, { maxDim = 2200 } = {}) {
+  const img = obj._imgEl;
+  if (!img) return null;
+
+  const dpi = Math.max(25, Math.min(600, Number(layer.dpi) || 254));
+  let pixelSizeMm = 25.4 / dpi;
+  let widthPx = Math.max(2, Math.round(obj.w / pixelSizeMm));
+  let heightPx = Math.max(2, Math.round(obj.h / pixelSizeMm));
+
+  if (widthPx > maxDim || heightPx > maxDim) {
+    const scale = maxDim / Math.max(widthPx, heightPx);
+    widthPx = Math.max(2, Math.round(widthPx * scale));
+    heightPx = Math.max(2, Math.round(heightPx * scale));
+    pixelSizeMm = obj.w / widthPx;
+  }
+
+  const off = document.createElement('canvas');
+  off.width = widthPx;
+  off.height = heightPx;
+  const ctx = off.getContext('2d', { willReadFrequently: true });
+  // White background for transparent PNGs
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, widthPx, heightPx);
+  ctx.save();
+  ctx.translate(widthPx / 2, heightPx / 2);
+  ctx.scale(obj.flipX ? -1 : 1, obj.flipY ? -1 : 1);
+  ctx.drawImage(img, -widthPx / 2, -heightPx / 2, widthPx, heightPx);
+  ctx.restore();
+
+  const imgData = ctx.getImageData(0, 0, widthPx, heightPx).data;
+  const lum = new Float32Array(widthPx * heightPx);
+
+  const brightness = (Number(layer.brightness) || 0) * 2.55;
+  const contrastVal = Number(layer.contrast) || 0;
+  const contrastFactor = (259 * (contrastVal + 255)) / (255 * (259 - contrastVal));
+  const gamma = Math.max(0.2, Math.min(3.0, Number(layer.gamma) || 1.0));
+  const invert = !!layer.invert;
+
+  for (let i = 0; i < lum.length; i++) {
+    const p = i * 4;
+    let g = 0.299 * imgData[p] + 0.587 * imgData[p + 1] + 0.114 * imgData[p + 2];
+    g = contrastFactor * (g - 128) + 128 + brightness;
+    g = Math.max(0, Math.min(255, g));
+    g = 255 * Math.pow(g / 255, 1 / gamma);
+    if (invert) g = 255 - g;
+    lum[i] = g;
+  }
+
+  const mode = layer.dither || 'floyd';
+  const burn = new Uint8Array(widthPx * heightPx); // 0 = no laser, 255 = full burn
+
+  if (mode === 'grayscale') {
+    for (let i = 0; i < lum.length; i++) {
+      const b = Math.round(255 - lum[i]);
+      burn[i] = b > 4 ? b : 0;
+    }
+  } else if (mode === 'threshold') {
+    const thresh = Number(layer.threshold) || 128;
+    for (let i = 0; i < lum.length; i++) {
+      burn[i] = lum[i] < thresh ? 255 : 0;
+    }
+  } else {
+    // Error diffusion dithering: Floyd-Steinberg, Atkinson, Jarvis-Judice-Ninke
+    const buf = new Float32Array(lum);
+    for (let y = 0; y < heightPx; y++) {
+      for (let x = 0; x < widthPx; x++) {
+        const idx = y * widthPx + x;
+        const oldVal = buf[idx];
+        const newVal = oldVal < 128 ? 0 : 255;
+        burn[idx] = newVal === 0 ? 255 : 0;
+        const err = oldVal - newVal;
+        if (err === 0) continue;
+
+        if (mode === 'floyd') {
+          if (x + 1 < widthPx) buf[idx + 1] += err * (7 / 16);
+          if (y + 1 < heightPx) {
+            if (x > 0) buf[idx + widthPx - 1] += err * (3 / 16);
+            buf[idx + widthPx] += err * (5 / 16);
+            if (x + 1 < widthPx) buf[idx + widthPx + 1] += err * (1 / 16);
+          }
+        } else if (mode === 'atkinson') {
+          const e = err / 8;
+          if (x + 1 < widthPx) buf[idx + 1] += e;
+          if (x + 2 < widthPx) buf[idx + 2] += e;
+          if (y + 1 < heightPx) {
+            if (x > 0) buf[idx + widthPx - 1] += e;
+            buf[idx + widthPx] += e;
+            if (x + 1 < widthPx) buf[idx + widthPx + 1] += e;
+          }
+          if (y + 2 < heightPx) buf[idx + widthPx * 2] += e;
+        } else {
+          // Jarvis-Judice-Ninke
+          const e = err / 48;
+          if (x + 1 < widthPx) buf[idx + 1] += e * 7;
+          if (x + 2 < widthPx) buf[idx + 2] += e * 5;
+          if (y + 1 < heightPx) {
+            if (x > 1) buf[idx + widthPx - 2] += e * 3;
+            if (x > 0) buf[idx + widthPx - 1] += e * 5;
+            buf[idx + widthPx] += e * 7;
+            if (x + 1 < widthPx) buf[idx + widthPx + 1] += e * 5;
+            if (x + 2 < widthPx) buf[idx + widthPx + 2] += e * 3;
+          }
+          if (y + 2 < heightPx) {
+            if (x > 1) buf[idx + widthPx * 2 - 2] += e * 1;
+            if (x > 0) buf[idx + widthPx * 2 - 1] += e * 3;
+            buf[idx + widthPx * 2] += e * 5;
+            if (x + 1 < widthPx) buf[idx + widthPx * 2 + 1] += e * 3;
+            if (x + 2 < widthPx) buf[idx + widthPx * 2 + 2] += e * 1;
+          }
+        }
+      }
+    }
+  }
+
+  return { widthPx, heightPx, pixelSizeMm, burn };
+}

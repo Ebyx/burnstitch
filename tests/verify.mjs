@@ -1,0 +1,169 @@
+// Automated verification suite for LaserBurn Studio core CAD/CAM engines
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { createInitialState, MATERIAL_PRESETS } from '../src/state.js';
+import { buildVectorText } from '../src/font.js';
+import {
+  getWorldPolylines,
+  getObjectBounds,
+  offsetPolyline,
+  generateFillHatch,
+  optimizePathOrder,
+  convexHull,
+  convertObjectToEditablePath,
+  smoothPolylineChaikin,
+  testMarqueeSelection,
+} from '../src/geometry.js';
+import { importDXF } from '../src/importers.js';
+import { generateGcode, generateFrameGcode } from '../src/cam.js';
+import { parseGcodeToSegments } from '../src/preview.js';
+import { buildPatternTiles, computePrintCutAlignment } from '../src/printcut.js';
+import { computeHomography, applyHomography } from '../src/camera.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(__dirname, '..');
+
+console.log('1. Verificare font vectorial (inclusiv diacritice romanesti)...');
+const txt = buildVectorText('LASERBURN ĂÂÎȘȚăâîșț', 20);
+assert.ok(txt.subpaths.length > 15, 'Text should generate vector strokes');
+assert.ok(txt.width > 50 && txt.height >= 18, `Unexpected text dimensions: ${txt.width}x${txt.height}`);
+
+console.log('2. Verificare Offset poligon (kerf / contur)...');
+const sq = {
+  closed: true,
+  points: [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }, { x: 0, y: 20 }],
+};
+const expanded = offsetPolyline(sq, 2);
+const expXs = expanded.points.map(p => p.x);
+const expYs = expanded.points.map(p => p.y);
+assert.ok(Math.abs((Math.max(...expXs) - Math.min(...expXs)) - 24) < 0.05, 'Expanded square width should be 24mm');
+assert.ok(Math.abs((Math.max(...expYs) - Math.min(...expYs)) - 24) < 0.05, 'Expanded square height should be 24mm');
+
+console.log('3. Verificare Scanline Fill cu gol interior (even-odd)...');
+const hole = {
+  closed: true,
+  points: [{ x: 6, y: 6 }, { x: 14, y: 6 }, { x: 14, y: 14 }, { x: 6, y: 14 }],
+};
+const hatch = generateFillHatch([sq, hole], { lineInterval: 1.0, scanAngle: 0, bidirectional: true, overscan: 2 });
+assert.ok(hatch.length > 20, `Expected >20 hatch segments, got ${hatch.length}`);
+// Check that scanline around y=10 splits into 2 segments (left & right of the hole)
+const midSegs = hatch.filter(s => Math.abs(s.a.y - 10.5) < 0.6);
+assert.equal(midSegs.length, 2, 'Scanline passing through inner hole must split into 2 segments');
+assert.ok(midSegs[0].leadIn && midSegs[0].leadOut, 'Overscan leadIn/leadOut should be present');
+
+console.log('4. Verificare optimizare ordine taiere (Cut Inner First)...');
+const ordered = optimizePathOrder([sq, hole], { cutInnerFirst: true, optimizeTravel: true });
+assert.equal(ordered[0].points[0].x >= 6 && ordered[0].points[0].x <= 14, true, 'Inner hole must be cut BEFORE outer square');
+
+console.log('5. Verificare importer DXF (LINE, LWPOLYLINE cu bulge, CIRCLE, SPLINE)...');
+const sampleDxf = [
+  '0','SECTION','2','HEADER','9','$INSUNITS','70','4','0','ENDSEC',
+  '0','SECTION','2','ENTITIES',
+  '0','LINE','8','CUT','62','1','10','0','20','0','11','100','21','0',
+  '0','LWPOLYLINE','8','CUT','62','5','70','1',
+    '10','10','20','10','42','0',
+    '10','50','20','10','42','0.5',
+    '10','50','20','40','42','0',
+    '10','10','20','40','42','0',
+  '0','CIRCLE','8','HOLE','62','3','10','30','20','25','40','8',
+  '0','SPLINE','8','CURVE','62','7','70','0','71','3',
+    '40','0','40','0','40','0','40','0','40','1','40','1','40','1','40','1',
+    '10','0','20','0','10','20','20','40','10','60','20','40','10','80','20','0',
+  '0','ENDSEC','0','EOF'
+].join('\n');
+const dxfObjs = importDXF(sampleDxf, { bedWidth: 400, bedHeight: 400, fileName: 'test_tipar' });
+assert.ok(dxfObjs.length >= 3, `Expected >=3 color layers from DXF, got ${dxfObjs.length}`);
+
+console.log('6. Verificare generator CAM G-code & Simulator parser...');
+const state = createInitialState();
+state.objects.push(
+  { id: 'r1', type: 'rect', name: 'Outer', layerId: 'C02', cx: 100, cy: 100, w: 60, h: 40, rx: 4, rotation: 0 },
+  { id: 'c1', type: 'ellipse', name: 'FillCircle', layerId: 'C03', cx: 100, cy: 100, w: 16, h: 16, rotation: 0 },
+  { id: 't1', type: 'text', name: 'Txt', layerId: 'C00', text: 'TEST', fontSize: 10, cx: 100, cy: 100, w: 30, h: 10, rotation: 0 },
+);
+state.layers.C03.order = 0;
+state.layers.C00.order = 1;
+state.layers.C02.order = 2;
+
+const cam = generateGcode(state);
+assert.ok(cam.gcode.includes('G21'), 'G-code must set metric G21');
+assert.ok(cam.gcode.includes('M4 S0'), 'G-code must use M4 dynamic laser mode');
+assert.ok(cam.gcode.includes('M5'), 'G-code must turn off laser with M5');
+assert.ok(cam.stats.cutDistMm > 200, `Expected >200mm cut distance, got ${cam.stats.cutDistMm}`);
+assert.ok(cam.stats.estimatedSec > 5, 'Estimated time should be positive');
+
+const parsed = parseGcodeToSegments(cam.gcode, state.machine.sMax);
+const burnSegs = parsed.segments.filter(s => !s.rapid);
+assert.ok(burnSegs.length > 50, `Expected >50 parsed burn segments, got ${burnSegs.length}`);
+
+const frameBox = generateFrameGcode(state, { hull: false });
+const frameHull = generateFrameGcode(state, { hull: true });
+assert.ok(frameBox.length >= 7 && frameHull.length >= 7, 'Framing G-code should be generated');
+
+console.log('7. Verificare profil Mecpow X5 Pro 30W & Piele naturala/sintetica PU...');
+assert.equal(state.machine.bedWidth, 600);
+assert.equal(state.machine.bedHeight, 600);
+assert.ok(MATERIAL_PRESETS.some(m => m.id.startsWith('nat-leather')), 'Natural leather presets missing');
+assert.ok(MATERIAL_PRESETS.some(m => m.id.startsWith('pu-leather')), 'Synthetic PU leather presets missing');
+
+console.log('8. Verificare Node Editor (conversie la traseu & netezire Chaikin)...');
+const editable = convertObjectToEditablePath(state.objects[0]);
+assert.equal(editable.type, 'path');
+const origCount = editable.subpaths[0].points.length;
+const smoothed = smoothPolylineChaikin(editable.subpaths[0], 1);
+assert.equal(smoothed.points.length, origCount * 2, 'Chaikin smoothing should double closed polyline vertices');
+
+console.log('9. Verificare Print & Cut (Segmentare tipar 1100mm + Aliniere 2 tinte)...');
+const bigState = createInitialState();
+bigState.objects.push({
+  id: 'big1', type: 'rect', name: 'Tipar Mare', layerId: 'C02',
+  cx: 550, cy: 200, w: 1100, h: 400, rx: 0, rotation: 0,
+});
+const tilePlan = buildPatternTiles(bigState.objects, bigState.layers, { tileWidth: 560, tileHeight: 560, addMarks: true });
+assert.equal(tilePlan.cols, 2, '1100mm pattern should split into 2 columns');
+assert.equal(tilePlan.tiles.length, 2, 'Should create 2 tiles');
+assert.equal(tilePlan.tiles[0].marks.length, 2, 'Each tile should have 2 registration crosshairs');
+
+// Test exact 2-point rigid alignment recovery (30 deg rotation + offset)
+const d1 = { x: 0, y: 0 }, d2 = { x: 100, y: 0 };
+const rad30 = (30 * Math.PI) / 180;
+const m1 = { x: 25, y: -15 };
+const m2 = { x: 25 + 100 * Math.cos(rad30), y: -15 + 100 * Math.sin(rad30) };
+const align = computePrintCutAlignment(d1, d2, m1, m2);
+assert.ok(Math.abs(align.angleDeg - 30) < 1e-4, `Expected 30 deg, got ${align.angleDeg}`);
+const testMapped = align.transformPoint(50, 0);
+assert.ok(Math.abs(testMapped.x - (25 + 50 * Math.cos(rad30))) < 1e-3);
+assert.ok(Math.abs(testMapped.y - (-15 + 50 * Math.sin(rad30))) < 1e-3);
+const alignedCam = generateGcode(state, { alignTransform: align });
+assert.ok(alignedCam.gcode.includes('G1'), 'Aligned Print & Cut G-code should generate cleanly');
+
+console.log('10. Verificare Calibrare Camera (Homografie 3x3 pe 4 colturi)...');
+const srcQuad = [{ x: 0, y: 0 }, { x: 600, y: 0 }, { x: 600, y: 600 }, { x: 0, y: 600 }];
+const dstQuad = [{ x: 120, y: 80 }, { x: 880, y: 110 }, { x: 940, y: 700 }, { x: 60, y: 680 }];
+const H = computeHomography(srcQuad, dstQuad);
+for (let i = 0; i < 4; i++) {
+  const mapped = applyHomography(H, srcQuad[i].x, srcQuad[i].y);
+  assert.ok(Math.hypot(mapped.x - dstQuad[i].x, mapped.y - dstQuad[i].y) < 1e-3, `Homography corner ${i} mismatch`);
+}
+
+console.log('11. Verificare selectie directionala LightBurn (Stanga->Dreapta vs Dreapta->Stanga)...');
+const frameObj = { id: 'f1', type: 'rect', cx: 100, cy: 100, w: 100, h: 100, rx: 0, rotation: 0 }; // [50..150, 50..150]
+// Left->Right (enclosing): partial overlap must NOT select, full enclosure MUST select
+assert.equal(testMarqueeSelection(frameObj, { minX: 40, maxX: 90, minY: 40, maxY: 160 }, 'enclosing', false), false);
+assert.equal(testMarqueeSelection(frameObj, { minX: 40, maxX: 160, minY: 40, maxY: 160 }, 'enclosing', false), true);
+// Right->Left (crossing): touching edge MUST select, box strictly inside hollow interior (Line mode) must NOT select
+assert.equal(testMarqueeSelection(frameObj, { minX: 40, maxX: 60, minY: 90, maxY: 110 }, 'crossing', false), true);
+assert.equal(testMarqueeSelection(frameObj, { minX: 80, maxX: 120, minY: 80, maxY: 120 }, 'crossing', false), false);
+// In Fill mode, crossing inside the filled area MUST select
+assert.equal(testMarqueeSelection(frameObj, { minX: 80, maxX: 120, minY: 80, maxY: 120 }, 'crossing', true), true);
+
+console.log('12. Verificare fisiere HTML, CSS & Launcher...');
+assert.ok(fs.existsSync(path.join(root, 'index.html')));
+assert.ok(fs.existsSync(path.join(root, 'styles.css')));
+assert.ok(fs.existsSync(path.join(root, 'server.js')));
+assert.ok(fs.existsSync(path.join(root, 'start.bat')));
+
+console.log('ALL TESTS PASSED SUCCESSFULLY!');

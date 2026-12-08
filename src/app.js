@@ -1,0 +1,1786 @@
+// Main Application Controller for LaserBurn Studio (Mecpow X5 Pro 30W/33W Edition)
+import { store, LAYER_PALETTE, MATERIAL_PRESETS, genId } from './state.js';
+import {
+  getObjectBounds,
+  getCombinedBounds,
+  getWorldPolylines,
+  offsetPolyline,
+  createPathObjectFromWorldSubpaths,
+} from './geometry.js';
+import { buildVectorText } from './font.js';
+import { importSVG, importDXF, loadImageFile } from './importers.js';
+import { generateGcode, generateFrameGcode } from './cam.js';
+import { GrblController } from './grbl.js';
+import { CadCanvas } from './canvas.js';
+import { PreviewSimulator } from './preview.js';
+import { buildPatternTiles, makeRegistrationMark, computePrintCutAlignment } from './printcut.js';
+import { CameraManager } from './camera.js';
+
+const $ = (id) => document.getElementById(id);
+
+let toastTimer = null;
+function showToast(msg, duration = 2600) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), duration);
+}
+
+function formatDuration(sec) {
+  const s = Math.max(0, Math.round(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (h > 0) return `${h}h ${m}m ${rem}s`;
+  if (m > 0) return `${m}m ${rem}s`;
+  return `${rem}s`;
+}
+
+function downloadFile(content, filename, mime = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ---------- Console Logger ----------
+function appendConsole(type, msg) {
+  const logEl = $('console-log');
+  if (!logEl) return;
+  const div = document.createElement('div');
+  div.className = `log-line ${type}`;
+  const prefix = type === 'tx' ? '▶ ' : type === 'rx' ? '◀ ' : type === 'err' ? '✖ ' : '• ';
+  div.textContent = prefix + msg;
+  logEl.appendChild(div);
+  while (logEl.children.length > 350) logEl.removeChild(logEl.firstChild);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+// ---------- Active Print & Cut Alignment Transform ----------
+let activeAlignTransform = null;
+let currentTilePlan = null;
+
+// ---------- Camera Manager ----------
+const camera = new CameraManager();
+
+// ---------- GRBL Controller ----------
+const grbl = new GrblController({
+  onLog: (type, msg) => appendConsole(type, msg),
+  onStatus: (st) => {
+    store.state.laser.state = st.state;
+    store.state.laser.mpos = st.mpos;
+    store.state.laser.wpos = st.wpos;
+    store.state.laser.feed = st.feed;
+    store.state.laser.spindle = st.spindle;
+    updateLaserStatusUI();
+    cad.render();
+  },
+  onProgress: (p) => {
+    store.state.laser.streaming = p.streaming;
+    store.state.laser.paused = p.paused;
+    store.state.laser.progress = p.percent;
+    store.state.laser.sentLines = p.sent;
+    store.state.laser.totalLines = p.total;
+    updateLaserStatusUI();
+  },
+  onSettings: (settings) => {
+    store.state.laser.grblSettings = settings;
+    if (settings['30'] && settings['30'] > 0) {
+      store.state.machine.sMax = settings['30'];
+    }
+  },
+  onDisconnect: () => {
+    store.state.laser.connected = false;
+    store.state.laser.state = 'Disconnected';
+    store.state.laser.streaming = false;
+    store.state.laser.firing = false;
+    updateLaserStatusUI();
+    cad.render();
+  },
+});
+
+// ---------- CAD Canvas ----------
+const cad = new CadCanvas($('cad-canvas'), {
+  onCursorMove: (wx, wy) => {
+    const dispY = store.state.machine.originCorner === 'top-left'
+      ? (store.state.machine.bedHeight - wy)
+      : wy;
+    $('cursor-coords').textContent = `X: ${wx.toFixed(1)}  Y: ${dispY.toFixed(1)} mm`;
+  },
+  onJogClick: async (wx, wy) => {
+    if (!grbl.connected) {
+      showToast('Conecteaza mai intai laserul prin USB pentru a muta capul.');
+      return;
+    }
+    const yOut = store.state.machine.originCorner === 'top-left'
+      ? (store.state.machine.bedHeight - wy)
+      : wy;
+    const feed = Number($('jog-speed').value) || 3000;
+    await grbl.goToAbs(wx, yOut, feed);
+    showToast(`Mutare cap laser -> X${wx.toFixed(1)} Y${yOut.toFixed(1)}`);
+  },
+  onTextRequested: (wx, wy) => {
+    const content = prompt('Introdu textul vectorial de gravat:', store.state.editor.textContent || 'LASER');
+    if (content === null || !content.trim()) return;
+    store.state.editor.textContent = content;
+    const h = store.state.editor.textHeight || 20;
+    const built = buildVectorText(content, h);
+    store.addObject({
+      id: genId('text'),
+      type: 'text',
+      name: `Text: ${content.slice(0, 18)}`,
+      layerId: store.state.editor.activeLayerId,
+      text: content,
+      fontSize: h,
+      cx: wx,
+      cy: wy,
+      w: built.width,
+      h: built.height,
+      rotation: 0,
+      flipX: false,
+      flipY: false,
+    });
+    setTool('select');
+  },
+});
+
+// ---------- Preview Simulator ----------
+const simulator = new PreviewSimulator($('preview-canvas'));
+simulator.onProgressChange = (p) => {
+  $('prev-slider').value = String(Math.round(p * 1000));
+  if (p >= 1) $('prev-play').textContent = '▶ Play';
+};
+
+// ---------- Collapsible Layout & Laptop Compact Mode ----------
+const UI_LAYOUT_KEY = 'laserburn_ui_layout_v1';
+const uiLayout = {
+  showLeft: true,
+  showPropbar: true,
+  showRight: true,
+  compactMode: window.innerHeight < 860, // Automatically pick Spacious Compact Tab Mode on laptop screens!
+  activeCompactTab: 'cuts',
+  dockWidth: window.innerWidth <= 1366 ? 305 : 330,
+};
+
+function loadUiLayout() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(UI_LAYOUT_KEY) || 'null');
+    if (saved) Object.assign(uiLayout, saved);
+  } catch { /* ignore */ }
+}
+
+function saveUiLayout() {
+  try {
+    localStorage.setItem(UI_LAYOUT_KEY, JSON.stringify(uiLayout));
+  } catch { /* ignore */ }
+}
+
+function applyUiLayout() {
+  const left = $('tool-rail');
+  const propbar = $('propbar');
+  const right = $('right-dock');
+  const resizer = $('dock-resizer');
+  const edgeBtn = $('btn-edge-dock');
+  const exitZen = $('btn-exit-zen');
+
+  left.classList.toggle('collapsed', !uiLayout.showLeft);
+  propbar.classList.toggle('collapsed', !uiLayout.showPropbar);
+  right.classList.toggle('collapsed', !uiLayout.showRight);
+  resizer.classList.toggle('collapsed', !uiLayout.showRight);
+
+  $('btn-toggle-left').classList.toggle('active', uiLayout.showLeft);
+  $('btn-toggle-propbar').classList.toggle('active', uiLayout.showPropbar);
+  $('btn-toggle-right').classList.toggle('active', uiLayout.showRight);
+
+  const isZen = !uiLayout.showLeft && !uiLayout.showPropbar && !uiLayout.showRight;
+  $('btn-zen-mode').classList.toggle('active', isZen);
+  exitZen.classList.toggle('hidden', !isZen);
+  edgeBtn.textContent = uiLayout.showRight ? '›' : '‹';
+
+  document.documentElement.style.setProperty('--dock-width', `${uiLayout.dockWidth}px`);
+
+  // Compact Mode (Single full-height tab for laptops) vs Split Mode (Top + Bottom panels)
+  right.classList.toggle('compact-mode', !!uiLayout.compactMode);
+  $('btn-dock-mode').textContent = uiLayout.compactMode ? '⊞' : '▤';
+  $('btn-dock-mode').title = uiLayout.compactMode
+    ? 'Treci la Mod Impartit (2 panouri suprapuse)'
+    : 'Treci la Mod Compact Laptop (1 panou mare pe tab)';
+
+  if (uiLayout.compactMode) {
+    activateCompactTab(uiLayout.activeCompactTab);
+  } else {
+    $('panel-layers').classList.remove('compact-active');
+    $('panel-laser').classList.remove('compact-active');
+  }
+
+  saveUiLayout();
+  requestAnimationFrame(() => cad.resize());
+}
+
+function activateCompactTab(tabName) {
+  uiLayout.activeCompactTab = tabName;
+  document.querySelectorAll('.ctab-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.ctab === tabName);
+  });
+
+  const isTop = tabName === 'cuts' || tabName === 'materials';
+  $('panel-layers').classList.toggle('compact-active', isTop);
+  $('panel-laser').classList.toggle('compact-active', !isTop);
+  $('panel-layers').classList.remove('panel-collapsed');
+  $('panel-laser').classList.remove('panel-collapsed');
+
+  if (isTop) {
+    document.querySelectorAll('[data-rtab]').forEach(b => b.classList.toggle('active', b.dataset.rtab === tabName));
+    document.querySelectorAll('#panel-layers .tab-pane').forEach(p => p.classList.remove('active'));
+    $(`rtab-${tabName}`).classList.add('active');
+  } else {
+    document.querySelectorAll('[data-ltab]').forEach(b => b.classList.toggle('active', b.dataset.ltab === tabName));
+    document.querySelectorAll('#panel-laser .tab-pane').forEach(p => p.classList.remove('active'));
+    $(`ltab-${tabName}`).classList.add('active');
+  }
+  saveUiLayout();
+}
+
+function bindLayoutControls() {
+  $('btn-toggle-left').addEventListener('click', () => {
+    uiLayout.showLeft = !uiLayout.showLeft;
+    applyUiLayout();
+  });
+  $('btn-toggle-propbar').addEventListener('click', () => {
+    uiLayout.showPropbar = !uiLayout.showPropbar;
+    applyUiLayout();
+  });
+  const toggleRight = () => {
+    uiLayout.showRight = !uiLayout.showRight;
+    applyUiLayout();
+  };
+  $('btn-toggle-right').addEventListener('click', toggleRight);
+  $('btn-edge-dock').addEventListener('click', toggleRight);
+  $('btn-hide-dock').addEventListener('click', () => {
+    uiLayout.showRight = false;
+    applyUiLayout();
+  });
+
+  const toggleZen = () => {
+    const isZen = !uiLayout.showLeft && !uiLayout.showPropbar && !uiLayout.showRight;
+    if (isZen) {
+      uiLayout.showLeft = true;
+      uiLayout.showPropbar = true;
+      uiLayout.showRight = true;
+    } else {
+      uiLayout.showLeft = false;
+      uiLayout.showPropbar = false;
+      uiLayout.showRight = false;
+    }
+    applyUiLayout();
+  };
+  $('btn-zen-mode').addEventListener('click', toggleZen);
+  $('btn-exit-zen').addEventListener('click', toggleZen);
+
+  $('btn-dock-mode').addEventListener('click', () => {
+    uiLayout.compactMode = !uiLayout.compactMode;
+    applyUiLayout();
+  });
+
+  document.querySelectorAll('.ctab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!uiLayout.showRight) uiLayout.showRight = true;
+      activateCompactTab(btn.dataset.ctab);
+      applyUiLayout();
+    });
+  });
+
+  // Individual panel collapse in Split mode
+  document.querySelectorAll('[data-collapse]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const panel = $(btn.dataset.collapse);
+      const collapsed = panel.classList.toggle('panel-collapsed');
+      btn.textContent = collapsed ? '▸' : '▾';
+    });
+  });
+
+  // Draggable Dock Resizer
+  const resizer = $('dock-resizer');
+  let resizing = false;
+  resizer.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    resizing = true;
+    resizer.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!resizing) return;
+    const newW = Math.max(255, Math.min(500, window.innerWidth - e.clientX));
+    uiLayout.dockWidth = Math.round(newW);
+    document.documentElement.style.setProperty('--dock-width', `${uiLayout.dockWidth}px`);
+  });
+  window.addEventListener('mouseup', () => {
+    if (!resizing) return;
+    resizing = false;
+    resizer.classList.remove('dragging');
+    saveUiLayout();
+  });
+}
+
+// ---------- Tool Selection ----------
+function setTool(tool) {
+  store.state.editor.tool = tool;
+  document.querySelectorAll('.tool-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tool === tool);
+  });
+  $('prop-node-group').style.display = tool === 'node' ? 'flex' : 'none';
+
+  const hints = {
+    select: 'Selectie Stanga→Dreapta (Rosu): doar obiecte intregi | Dreapta→Stanga (Verde): tot ce atinge | Roata: Zoom | Tab: Panou',
+    node: 'Click forma -> Trage noduri albastre | Click punct verde: Adauga nod | Click dreapta / Del: Sterge nod | S: Netezeste curba',
+    line: 'Click succesiv pentru segmente | Click pe primul punct inchide forma | Enter / Dublu-click termina',
+    rect: 'Trage pe masa pentru dreptunghi (Shift = patrat)',
+    ellipse: 'Trage pe masa pentru elipsa (Shift = cerc)',
+    polygon: 'Trage pe masa pentru poligon regulat (Shift = regulat)',
+    text: 'Click pe masa unde vrei sa plasezi textul vectorial',
+    measure: 'Trage intre doua puncte pentru a masura distanta in mm',
+    jog: 'Click oriunde pe masa pentru a muta capul laser la acele coordonate',
+    pan: 'Trage pentru a deplasa vizualizarea mesei',
+  };
+  $('canvas-hint').textContent = hints[tool] || '';
+  cad.render();
+}
+
+document.querySelectorAll('.tool-btn').forEach(btn => {
+  btn.addEventListener('click', () => setTool(btn.dataset.tool));
+});
+
+// ---------- Bottom Color Palette ----------
+function renderPalette() {
+  const bar = $('palette-bar');
+  bar.innerHTML = '';
+  for (const p of LAYER_PALETTE) {
+    const btn = document.createElement('button');
+    btn.className = 'pal-swatch' + (store.state.editor.activeLayerId === p.id ? ' active' : '');
+    btn.style.backgroundColor = p.color;
+    btn.textContent = p.id;
+    btn.title = `${p.name} — Click pentru a atribui obiectelor selectate`;
+    btn.addEventListener('click', () => {
+      store.assignLayerToSelected(p.id);
+    });
+    bar.appendChild(btn);
+  }
+}
+
+// ---------- Layers Table & Cut Settings Editor ----------
+function renderLayersPanel() {
+  const tbody = $('layers-tbody');
+  const used = store.getUsedLayers();
+  const activeId = store.state.editor.activeLayerId;
+
+  const rows = used.length ? used : [store.state.layers[activeId] || store.state.layers.C00];
+  if (!rows.some(l => l.id === activeId) && store.state.layers[activeId]) {
+    rows.push(store.state.layers[activeId]);
+  }
+
+  tbody.innerHTML = '';
+  for (const layer of rows) {
+    const tr = document.createElement('tr');
+    if (layer.id === activeId) tr.classList.add('selected');
+
+    const modeLabel = layer.isTool ? 'Tool' : layer.mode.toUpperCase();
+    tr.innerHTML = `
+      <td><span class="swatch-dot" style="background:${layer.color}"></span>${layer.id}</td>
+      <td>${modeLabel}</td>
+      <td>${layer.isTool ? '—' : layer.speed}</td>
+      <td>${layer.isTool ? '—' : layer.maxPower + '%'}</td>
+      <td><input type="checkbox" class="chk-out" ${layer.output ? 'checked' : ''} ${layer.isTool ? 'disabled' : ''}></td>
+      <td><input type="checkbox" class="chk-show" ${layer.show ? 'checked' : ''}></td>
+    `;
+
+    tr.addEventListener('click', (e) => {
+      if (e.target.tagName === 'INPUT') return;
+      store.state.editor.activeLayerId = layer.id;
+      store.notify('layers');
+    });
+
+    tr.querySelector('.chk-out').addEventListener('change', (e) => {
+      layer.output = e.target.checked;
+      store.notify('layers');
+    });
+    tr.querySelector('.chk-show').addEventListener('change', (e) => {
+      layer.show = e.target.checked;
+      cad.render();
+    });
+
+    tbody.appendChild(tr);
+  }
+
+  const cur = store.state.layers[activeId] || store.state.layers.C00;
+  $('le-swatch').style.background = cur.color;
+  $('le-title').textContent = cur.name;
+
+  const isTool = !!cur.isTool;
+  $('le-mode').disabled = isTool;
+  $('le-speed').disabled = isTool;
+  $('le-power').disabled = isTool;
+  $('le-min-power').disabled = isTool;
+  $('le-passes').disabled = isTool;
+  $('le-kerf').disabled = isTool;
+
+  if (!isTool) $('le-mode').value = cur.mode;
+  $('le-speed').value = cur.speed;
+  $('le-power').value = cur.maxPower;
+  $('le-min-power').value = cur.minPower;
+  $('le-passes').value = cur.passes;
+  $('le-kerf').value = cur.kerf;
+  $('le-interval').value = cur.lineInterval;
+  $('le-angle').value = cur.scanAngle;
+  $('le-overscan').value = cur.overscan;
+  $('le-bidir').checked = cur.bidirectional !== false;
+  $('le-crosshatch').checked = !!cur.crossHatch;
+  $('le-air').checked = !!cur.airAssist;
+  $('le-zstep').value = cur.zStepPerPass || 0;
+
+  $('le-dither').value = cur.dither || 'floyd';
+  $('le-dpi').value = cur.dpi || 254;
+  $('le-brightness').value = cur.brightness || 0;
+  $('le-contrast').value = cur.contrast || 0;
+  $('le-gamma').value = cur.gamma || 1.0;
+  $('le-invert').checked = !!cur.invert;
+
+  const showFill = !isTool && (cur.mode === 'fill' || cur.mode === 'fill+line');
+  const showImage = !isTool && cur.mode === 'image';
+  $('le-fill-opts').style.display = showFill ? 'block' : 'none';
+  $('le-image-opts').style.display = showImage ? 'block' : 'none';
+}
+
+function bindLayerEditor() {
+  const bindVal = (id, prop, isNum = true, isCheck = false) => {
+    const el = $(id);
+    const ev = (el.type === 'range' || el.type === 'number') ? 'input' : 'change';
+    el.addEventListener(ev, () => {
+      const layer = store.state.layers[store.state.editor.activeLayerId];
+      if (!layer || layer.isTool) return;
+      layer[prop] = isCheck ? el.checked : (isNum ? Number(el.value) : el.value);
+      renderLayersPanel();
+      cad.render();
+    });
+  };
+
+  bindVal('le-mode', 'mode', false);
+  bindVal('le-speed', 'speed', true);
+  bindVal('le-power', 'maxPower', true);
+  bindVal('le-min-power', 'minPower', true);
+  bindVal('le-passes', 'passes', true);
+  bindVal('le-kerf', 'kerf', true);
+  bindVal('le-interval', 'lineInterval', true);
+  bindVal('le-angle', 'scanAngle', true);
+  bindVal('le-overscan', 'overscan', true);
+  bindVal('le-bidir', 'bidirectional', false, true);
+  bindVal('le-crosshatch', 'crossHatch', false, true);
+  bindVal('le-air', 'airAssist', false, true);
+  bindVal('le-zstep', 'zStepPerPass', true);
+  bindVal('le-dither', 'dither', false);
+  bindVal('le-dpi', 'dpi', true);
+  bindVal('le-brightness', 'brightness', true);
+  bindVal('le-contrast', 'contrast', true);
+  bindVal('le-gamma', 'gamma', true);
+  bindVal('le-invert', 'invert', false, true);
+
+  const moveOrder = (dir) => {
+    const used = store.getUsedLayers();
+    const idx = used.findIndex(l => l.id === store.state.editor.activeLayerId);
+    const swapIdx = idx + dir;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= used.length) return;
+    const tmp = used[idx].order;
+    used[idx].order = used[swapIdx].order;
+    used[swapIdx].order = tmp;
+    renderLayersPanel();
+  };
+  $('btn-layer-up').addEventListener('click', () => moveOrder(-1));
+  $('btn-layer-down').addEventListener('click', () => moveOrder(1));
+}
+
+// ---------- Material Presets (Mecpow X5 Pro 30W/33W with Search & Category Filter) ----------
+let activeMatCategory = 'Toate';
+
+function renderMaterialsList() {
+  const container = $('materials-list');
+  const query = ($('mat-search')?.value || '').trim().toLowerCase();
+  container.innerHTML = '';
+
+  const filtered = MATERIAL_PRESETS.filter(mat => {
+    if (activeMatCategory !== 'Toate' && mat.category !== activeMatCategory) return false;
+    if (query && !(`${mat.name} ${mat.note || ''} ${mat.category || ''}`).toLowerCase().includes(query)) return false;
+    return true;
+  });
+
+  if (!filtered.length) {
+    container.innerHTML = '<div style="color:var(--text-dim);padding:10px;text-align:center;">Niciun material gasit.</div>';
+    return;
+  }
+
+  for (const mat of filtered) {
+    const card = document.createElement('div');
+    const isPU = mat.id.startsWith('pu-');
+    const isNat = mat.id.startsWith('nat-');
+    card.className = 'mat-card' + (isPU ? ' pu-warn' : isNat ? ' nat-leather' : '');
+    card.innerHTML = `
+      <div style="min-width:0;">
+        <strong>${mat.name}</strong>
+        <div class="mat-meta">${mat.mode.toUpperCase()} | ${mat.speed} mm/min | ${mat.maxPower}% | ${mat.passes}x${mat.airAssist ? ' | Air' : ''}</div>
+        ${mat.note ? `<div class="mat-note">${mat.note}</div>` : ''}
+      </div>
+      <button class="mini-btn">Aplica</button>
+    `;
+    card.addEventListener('click', () => {
+      const layer = store.state.layers[store.state.editor.activeLayerId];
+      if (!layer || layer.isTool) {
+        showToast('Selecteaza un strat normal (C00-C15) pentru a aplica profilul.');
+        return;
+      }
+      layer.mode = mat.mode;
+      layer.speed = mat.speed;
+      layer.maxPower = mat.maxPower;
+      layer.minPower = mat.minPower ?? 0;
+      layer.passes = mat.passes ?? 1;
+      if (mat.kerf !== undefined) layer.kerf = mat.kerf;
+      if (mat.lineInterval !== undefined) layer.lineInterval = mat.lineInterval;
+      if (mat.overscan !== undefined) layer.overscan = mat.overscan;
+      if (mat.dpi !== undefined) layer.dpi = mat.dpi;
+      if (mat.dither !== undefined) layer.dither = mat.dither;
+      layer.airAssist = !!mat.airAssist;
+      store.notify('layers');
+      showToast(`Mecpow X5 Pro: "${mat.name}" aplicat pe ${layer.id}.`);
+    });
+    container.appendChild(card);
+  }
+}
+
+function bindMaterialFilters() {
+  $('mat-search').addEventListener('input', renderMaterialsList);
+  document.querySelectorAll('.cat-pill').forEach(pill => {
+    pill.addEventListener('click', () => {
+      document.querySelectorAll('.cat-pill').forEach(p => p.classList.remove('active'));
+      pill.classList.add('active');
+      activeMatCategory = pill.dataset.cat;
+      renderMaterialsList();
+    });
+  });
+}
+
+// ---------- Numeric Transform Bar ----------
+function updatePropertiesBar() {
+  const sel = store.getSelectedObjects();
+  const px = $('prop-x'), py = $('prop-y'), pw = $('prop-w'), ph = $('prop-h'), prot = $('prop-rot');
+
+  if (!sel.length) {
+    px.value = py.value = pw.value = ph.value = prot.value = '';
+    px.disabled = py.disabled = pw.disabled = ph.disabled = prot.disabled = true;
+    $('prop-text-group').style.display = 'none';
+    $('prop-shape-group').style.display = 'none';
+    return;
+  }
+
+  px.disabled = py.disabled = pw.disabled = ph.disabled = prot.disabled = false;
+  const b = getCombinedBounds(sel);
+  px.value = b.cx.toFixed(1);
+  py.value = b.cy.toFixed(1);
+  pw.value = b.width.toFixed(1);
+  ph.value = b.height.toFixed(1);
+  prot.value = sel.length === 1 ? (sel[0].rotation || 0).toFixed(1) : '0';
+
+  if (sel.length === 1 && sel[0].type === 'text') {
+    $('prop-text-group').style.display = 'flex';
+    $('prop-text-val').value = sel[0].text || '';
+    $('prop-text-size').value = Math.round(sel[0].fontSize || 20);
+  } else {
+    $('prop-text-group').style.display = 'none';
+  }
+
+  if (sel.length === 1 && (sel[0].type === 'rect' || sel[0].type === 'polygon')) {
+    $('prop-shape-group').style.display = 'flex';
+    $('lbl-rect-r').style.display = sel[0].type === 'rect' ? 'inline-flex' : 'none';
+    $('lbl-poly-sides').style.display = sel[0].type === 'polygon' ? 'inline-flex' : 'none';
+    if (sel[0].type === 'rect') $('prop-rect-r').value = sel[0].rx || 0;
+    if (sel[0].type === 'polygon') $('prop-poly-sides').value = sel[0].sides || 6;
+  } else {
+    $('prop-shape-group').style.display = 'none';
+  }
+}
+
+function bindPropertiesBar() {
+  const applyTransform = (field) => {
+    const sel = store.getSelectedObjects();
+    if (!sel.length) return;
+    const b = getCombinedBounds(sel);
+    store.pushHistory();
+
+    if (field === 'x' || field === 'y') {
+      const targetX = Number($('prop-x').value);
+      const targetY = Number($('prop-y').value);
+      const dx = field === 'x' ? (targetX - b.cx) : 0;
+      const dy = field === 'y' ? (targetY - b.cy) : 0;
+      for (const o of sel) { o.cx += dx; o.cy += dy; }
+    } else if (field === 'w' || field === 'h') {
+      const newW = Math.max(0.2, Number($('prop-w').value) || b.width);
+      const newH = Math.max(0.2, Number($('prop-h').value) || b.height);
+      let sx = field === 'w' ? newW / Math.max(0.01, b.width) : 1;
+      let sy = field === 'h' ? newH / Math.max(0.01, b.height) : 1;
+      if (store.state.editor.aspectLock) {
+        if (field === 'w') sy = sx;
+        else sx = sy;
+      }
+      for (const o of sel) {
+        o.w = Math.max(0.2, o.w * sx);
+        o.h = Math.max(0.2, o.h * sy);
+        o.cx = b.cx + (o.cx - b.cx) * sx;
+        o.cy = b.cy + (o.cy - b.cy) * sy;
+      }
+    } else if (field === 'rot') {
+      const deg = Number($('prop-rot').value) || 0;
+      if (sel.length === 1) {
+        sel[0].rotation = deg;
+      } else {
+        const rad = (deg * Math.PI) / 180;
+        const c = Math.cos(rad), s = Math.sin(rad);
+        for (const o of sel) {
+          const rx = o.cx - b.cx, ry = o.cy - b.cy;
+          o.cx = b.cx + rx * c - ry * s;
+          o.cy = b.cy + rx * s + ry * c;
+          o.rotation = (o.rotation || 0) + deg;
+        }
+      }
+    }
+    store.notify('transform');
+    cad.render();
+  };
+
+  $('prop-x').addEventListener('change', () => applyTransform('x'));
+  $('prop-y').addEventListener('change', () => applyTransform('y'));
+  $('prop-w').addEventListener('change', () => applyTransform('w'));
+  $('prop-h').addEventListener('change', () => applyTransform('h'));
+  $('prop-rot').addEventListener('change', () => applyTransform('rot'));
+
+  $('btn-aspect-lock').addEventListener('click', () => {
+    store.state.editor.aspectLock = !store.state.editor.aspectLock;
+    $('btn-aspect-lock').classList.toggle('active', store.state.editor.aspectLock);
+    $('btn-aspect-lock').textContent = store.state.editor.aspectLock ? '🔒' : '🔓';
+  });
+
+  $('prop-text-val').addEventListener('input', () => {
+    const sel = store.getSelectedObjects();
+    if (sel.length === 1 && sel[0].type === 'text') {
+      sel[0].text = $('prop-text-val').value || ' ';
+      const built = buildVectorText(sel[0].text, sel[0].fontSize || 20);
+      sel[0].w = built.width;
+      sel[0].h = built.height;
+      updatePropertiesBar();
+      cad.render();
+    }
+  });
+
+  $('prop-text-size').addEventListener('change', () => {
+    const sel = store.getSelectedObjects();
+    if (sel.length === 1 && sel[0].type === 'text') {
+      sel[0].fontSize = Math.max(3, Number($('prop-text-size').value) || 20);
+      const built = buildVectorText(sel[0].text, sel[0].fontSize);
+      sel[0].w = built.width;
+      sel[0].h = built.height;
+      updatePropertiesBar();
+      cad.render();
+    }
+  });
+
+  $('prop-rect-r').addEventListener('input', () => {
+    const sel = store.getSelectedObjects();
+    if (sel.length === 1 && sel[0].type === 'rect') {
+      sel[0].rx = Math.max(0, Number($('prop-rect-r').value) || 0);
+      cad.render();
+    }
+  });
+
+  $('prop-poly-sides').addEventListener('input', () => {
+    const sel = store.getSelectedObjects();
+    if (sel.length === 1 && sel[0].type === 'polygon') {
+      sel[0].sides = Math.max(3, Math.min(32, Math.round(Number($('prop-poly-sides').value) || 6)));
+      cad.render();
+    }
+  });
+
+  // Node Editor Propbar Buttons
+  $('btn-node-smooth').addEventListener('click', () => {
+    if (cad.smoothSelectedPath()) showToast('Curba netezita (Chaikin).');
+    else showToast('Selecteaza o forma vectoriala pentru netezire.');
+  });
+  $('btn-node-close').addEventListener('click', () => {
+    if (cad.toggleCloseSelectedPath()) showToast('Starea de inchidere a conturului a fost schimbata.');
+  });
+  $('btn-node-del').addEventListener('click', () => {
+    if (cad.deleteSelectedNode()) showToast('Nod sters.');
+    else showToast('Selecteaza mai intai un nod (click pe el) sau click dreapta direct pe nod.');
+  });
+
+  $('chk-snap').addEventListener('change', (e) => {
+    store.state.editor.snapToGrid = e.target.checked;
+  });
+  $('inp-grid-step').addEventListener('change', (e) => {
+    store.state.editor.gridStep = Math.max(0.5, Number(e.target.value) || 5);
+  });
+
+  // Alignment Buttons
+  document.querySelectorAll('[data-align]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const sel = store.getSelectedObjects();
+      if (!sel.length) return;
+      store.pushHistory();
+      const align = btn.dataset.align;
+      const ref = sel.length > 1
+        ? getCombinedBounds(sel)
+        : { minX: 0, maxX: store.state.machine.bedWidth, minY: 0, maxY: store.state.machine.bedHeight, cx: store.state.machine.bedWidth / 2, cy: store.state.machine.bedHeight / 2 };
+
+      for (const o of sel) {
+        const ob = getObjectBounds(o);
+        if (align === 'left') o.cx += ref.minX - ob.minX;
+        else if (align === 'right') o.cx += ref.maxX - ob.maxX;
+        else if (align === 'hcenter') o.cx += ref.cx - ob.cx;
+        else if (align === 'bottom') o.cy += ref.minY - ob.minY;
+        else if (align === 'top') o.cy += ref.maxY - ob.maxY;
+        else if (align === 'vcenter') o.cy += ref.cy - ob.cy;
+      }
+      store.notify('transform');
+      cad.render();
+    });
+  });
+}
+
+// ---------- Print & Cut / Large Pattern Tiling ----------
+function bindPrintCut() {
+  $('btn-printcut').addEventListener('click', () => {
+    $('pc-tile-w').value = Math.max(50, store.state.machine.bedWidth - 40);
+    $('pc-tile-h').value = Math.max(50, store.state.machine.bedHeight - 40);
+    openModal('modal-printcut');
+  });
+
+  $('btn-pc-calc').addEventListener('click', () => {
+    const tw = Number($('pc-tile-w').value) || 560;
+    const th = Number($('pc-tile-h').value) || 560;
+    const addMarks = $('pc-add-marks').checked;
+    const plan = buildPatternTiles(store.state.objects, store.state.layers, {
+      tileWidth: tw, tileHeight: th, addMarks, marginMm: 15,
+    });
+    const list = $('pc-tiles-list');
+    if (!plan || !plan.tiles.length) {
+      list.innerHTML = '<div class="pc-hint">Nu exista obiecte vectoriale active pe masa.</div>';
+      return;
+    }
+    currentTilePlan = plan;
+    cad.tileOverlay = plan;
+    cad.render();
+
+    list.innerHTML = '';
+    for (const tile of plan.tiles) {
+      const row = document.createElement('div');
+      row.className = 'pc-tile-row';
+      row.innerHTML = `
+        <span><strong>Segment ${tile.index}/${plan.tiles.length}</strong> (R${tile.row}·C${tile.col}) — ${tile.pathCount} trasee</span>
+        <div style="display:flex;gap:4px;">
+          <button class="mini-btn btn-load-tile">Pune pe masa</button>
+          <button class="mini-btn active btn-exp-tile">Export .nc</button>
+        </div>
+      `;
+
+      const buildTileObjects = () => {
+        const objs = [];
+        const sx = tile.shiftToBed.x, sy = tile.shiftToBed.y;
+        for (const [lid, polys] of tile.clippedByLayer.entries()) {
+          const shifted = polys.map(sp => ({
+            closed: sp.closed,
+            points: sp.points.map(p => ({ x: p.x + sx, y: p.y + sy })),
+          }));
+          const o = createPathObjectFromWorldSubpaths(shifted, { name: `Seg${tile.index} (${lid})`, layerId: lid });
+          if (o) objs.push(o);
+        }
+        if (tile.marks.length) {
+          const markPolys = [];
+          for (const mk of tile.marks) {
+            markPolys.push(...makeRegistrationMark(mk.x + sx, mk.y + sy, 8));
+          }
+          const mo = createPathObjectFromWorldSubpaths(markPolys, { name: `Cruci Aliniere Seg${tile.index}`, layerId: 'C00' });
+          if (mo) objs.push(mo);
+        }
+        return objs;
+      };
+
+      row.querySelector('.btn-load-tile').addEventListener('click', () => {
+        const objs = buildTileObjects();
+        store.pushHistory();
+        store.state.objects = objs;
+        store.state.editor.selectedIds = [];
+        cad.tileOverlay = null;
+        if (tile.marks.length >= 2) {
+          $('pc-d1x').value = (tile.marks[0].x + tile.shiftToBed.x).toFixed(1);
+          $('pc-d1y').value = (tile.marks[0].y + tile.shiftToBed.y).toFixed(1);
+          $('pc-d2x').value = (tile.marks[1].x + tile.shiftToBed.x).toFixed(1);
+          $('pc-d2y').value = (tile.marks[1].y + tile.shiftToBed.y).toFixed(1);
+        }
+        store.notify('objects');
+        cad.fitBed();
+        closeModal('modal-printcut');
+        showToast(`Segmentul ${tile.index} a fost incarcat pe masa (Undo revine la tiparul complet).`);
+      });
+
+      row.querySelector('.btn-exp-tile').addEventListener('click', () => {
+        const tempState = { ...store.state, objects: buildTileObjects() };
+        const res = generateGcode(tempState, { alignTransform: activeAlignTransform });
+        if (!res.gcode) return showToast('Segment gol.');
+        downloadFile(res.gcode, `segment_${tile.index}_din_${plan.tiles.length}.nc`);
+        showToast(`G-code exportat pentru Segment ${tile.index}.`);
+      });
+
+      list.appendChild(row);
+    }
+    showToast(`Tipar impartit in ${plan.tiles.length} segment(e) (${plan.cols}×${plan.rows}).`);
+  });
+
+  $('btn-pc-clear-overlay').addEventListener('click', () => {
+    cad.tileOverlay = null;
+    cad.render();
+  });
+
+  $('btn-pc-read1').addEventListener('click', () => {
+    if (!grbl.connected) return showToast('Conecteaza laserul GRBL pentru a citi pozitia.');
+    $('pc-m1x').value = store.state.laser.wpos.x.toFixed(2);
+    $('pc-m1y').value = store.state.laser.wpos.y.toFixed(2);
+    showToast('Pozitia laserului citita in Tinta 1.');
+  });
+  $('btn-pc-read2').addEventListener('click', () => {
+    if (!grbl.connected) return showToast('Conecteaza laserul GRBL pentru a citi pozitia.');
+    $('pc-m2x').value = store.state.laser.wpos.x.toFixed(2);
+    $('pc-m2y').value = store.state.laser.wpos.y.toFixed(2);
+    showToast('Pozitia laserului citita in Tinta 2.');
+  });
+
+  $('btn-pc-activate').addEventListener('click', () => {
+    try {
+      const d1 = { x: Number($('pc-d1x').value), y: Number($('pc-d1y').value) };
+      const d2 = { x: Number($('pc-d2x').value), y: Number($('pc-d2y').value) };
+      const m1 = { x: Number($('pc-m1x').value), y: Number($('pc-m1y').value) };
+      const m2 = { x: Number($('pc-m2x').value), y: Number($('pc-m2y').value) };
+      activeAlignTransform = computePrintCutAlignment(d1, d2, m1, m2, false);
+      $('pc-align-status').textContent = `ACTIVA (Rot: ${activeAlignTransform.angleDeg.toFixed(2)}°)`;
+      $('pc-align-status').style.color = '#22c55e';
+      showToast(`Aliniere Print & Cut activata (rotatie ${activeAlignTransform.angleDeg.toFixed(2)}°)!`);
+    } catch (err) {
+      showToast(err.message, 3500);
+    }
+  });
+
+  $('btn-pc-reset').addEventListener('click', () => {
+    activeAlignTransform = null;
+    $('pc-align-status').textContent = 'Inactiva';
+    $('pc-align-status').style.color = 'var(--yellow)';
+    showToast('Alinierea Print & Cut a fost dezactivata.');
+  });
+}
+
+// ---------- Webcam Alignment Overlay & 4-Point Perspective Calibration ----------
+function bindCameraControls() {
+  const videoEl = $('cam-video');
+  const selectEl = $('cam-select');
+  const btnStart = $('btn-cam-start');
+  const btnCap = $('btn-cam-capture');
+  const btnCal = $('btn-cam-calibrate');
+
+  $('cam-opacity').value = String(Math.round(camera.opacity * 100));
+  $('chk-cam-fliph').checked = camera.flipH;
+  $('chk-cam-flipv').checked = camera.flipV;
+
+  const syncOverlay = () => {
+    cad.cameraOverlay = ($('chk-cam-show').checked && camera.bedOverlay) ? camera.bedOverlay : null;
+    cad.cameraOpacity = camera.opacity;
+    cad.render();
+  };
+
+  btnStart.addEventListener('click', async () => {
+    if (camera.stream) {
+      camera.stop();
+      btnStart.textContent = '📷 Porneste';
+      btnStart.className = 'btn primary';
+      btnCap.disabled = true;
+      btnCal.disabled = true;
+      $('cam-placeholder').style.display = 'block';
+      return;
+    }
+    try {
+      const devices = await camera.start(videoEl, selectEl.value);
+      selectEl.innerHTML = '';
+      devices.forEach((d, idx) => {
+        const opt = document.createElement('option');
+        opt.value = d.deviceId;
+        opt.textContent = d.label || `Camera ${idx + 1}`;
+        selectEl.appendChild(opt);
+      });
+      btnStart.textContent = '⏹ Opreste';
+      btnStart.className = 'btn danger';
+      btnCap.disabled = false;
+      btnCal.disabled = false;
+      $('cam-placeholder').style.display = 'none';
+      showToast('Camera web pornita. Apasa "Actualizeaza Fundal" pentru captura pe masa.');
+    } catch (err) {
+      showToast(`Eroare camera: ${err.message}`, 4000);
+    }
+  });
+
+  btnCap.addEventListener('click', () => {
+    try {
+      camera.captureSnapshot(store.state.machine.bedWidth, store.state.machine.bedHeight);
+      syncOverlay();
+      showToast('Fundal camera actualizat pe suprafata de lucru.');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  $('chk-cam-show').addEventListener('change', syncOverlay);
+  $('cam-opacity').addEventListener('input', (e) => {
+    camera.opacity = Number(e.target.value) / 100;
+    camera.saveCal();
+    syncOverlay();
+  });
+  $('chk-cam-fliph').addEventListener('change', (e) => {
+    camera.flipH = e.target.checked;
+    camera.saveCal();
+  });
+  $('chk-cam-flipv').addEventListener('change', (e) => {
+    camera.flipV = e.target.checked;
+    camera.saveCal();
+  });
+  $('btn-cam-clear').addEventListener('click', () => {
+    camera.bedOverlay = null;
+    syncOverlay();
+  });
+
+  // 4-Corner Calibration Modal
+  const calCanvas = $('cam-cal-canvas');
+  const calCtx = calCanvas.getContext('2d');
+  let draftPins = [];
+  let dragPinIdx = -1;
+  let drawRect = { x: 0, y: 0, w: 1, h: 1 };
+
+  function renderCalCanvas() {
+    const parent = calCanvas.parentElement?.getBoundingClientRect();
+    if (!parent || !camera.rawSnapshot) return;
+    const dpr = window.devicePixelRatio || 1;
+    calCanvas.width = Math.floor(parent.width * dpr);
+    calCanvas.height = Math.floor(parent.height * dpr);
+    calCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const vw = parent.width, vh = parent.height;
+    calCtx.fillStyle = '#0d1117';
+    calCtx.fillRect(0, 0, vw, vh);
+
+    const snap = camera.rawSnapshot;
+    const scale = Math.min((vw - 32) / snap.width, (vh - 32) / snap.height);
+    const dw = snap.width * scale, dh = snap.height * scale;
+    const dx = (vw - dw) / 2, dy = (vh - dh) / 2;
+    drawRect = { x: dx, y: dy, w: dw, h: dh };
+
+    calCtx.drawImage(snap, dx, dy, dw, dh);
+
+    // Draw perspective quad
+    const pts = draftPins.map(p => ({ x: dx + p.x * dw, y: dy + p.y * dh }));
+    calCtx.strokeStyle = '#38bdf8';
+    calCtx.lineWidth = 2;
+    calCtx.beginPath();
+    calCtx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < 4; i++) calCtx.lineTo(pts[i].x, pts[i].y);
+    calCtx.closePath();
+    calCtx.stroke();
+
+    const labels = ['1 TL', '2 TR', '3 BR', '4 BL'];
+    const colors = ['#ef4444', '#22c55e', '#3b82f6', '#eab308'];
+    pts.forEach((p, idx) => {
+      calCtx.fillStyle = colors[idx];
+      calCtx.strokeStyle = '#fff';
+      calCtx.lineWidth = 2;
+      calCtx.beginPath();
+      calCtx.arc(p.x, p.y, 9, 0, Math.PI * 2);
+      calCtx.fill();
+      calCtx.stroke();
+      calCtx.fillStyle = '#fff';
+      calCtx.font = 'bold 11px monospace';
+      calCtx.fillText(labels[idx], p.x + 12, p.y + 4);
+    });
+  }
+
+  btnCal.addEventListener('click', () => {
+    try {
+      if (!camera.rawSnapshot) {
+        camera.captureSnapshot(store.state.machine.bedWidth, store.state.machine.bedHeight);
+      }
+      draftPins = camera.pins.map(p => ({ ...p }));
+      openModal('modal-camera-cal');
+      setTimeout(renderCalCanvas, 30);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  calCanvas.addEventListener('mousedown', (e) => {
+    const rect = calCanvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    dragPinIdx = -1;
+    draftPins.forEach((p, idx) => {
+      const px = drawRect.x + p.x * drawRect.w;
+      const py = drawRect.y + p.y * drawRect.h;
+      if (Math.hypot(sx - px, sy - py) <= 16) dragPinIdx = idx;
+    });
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (dragPinIdx < 0) return;
+    const rect = calCanvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    draftPins[dragPinIdx] = {
+      x: Math.max(0, Math.min(1, (sx - drawRect.x) / drawRect.w)),
+      y: Math.max(0, Math.min(1, (sy - drawRect.y) / drawRect.h)),
+    };
+    renderCalCanvas();
+  });
+
+  window.addEventListener('mouseup', () => { dragPinIdx = -1; });
+
+  $('btn-cam-cal-reset').addEventListener('click', () => {
+    draftPins = [{ x: 0.08, y: 0.08 }, { x: 0.92, y: 0.08 }, { x: 0.92, y: 0.92 }, { x: 0.08, y: 0.92 }];
+    renderCalCanvas();
+  });
+
+  $('btn-cam-cal-save').addEventListener('click', () => {
+    try {
+      camera.pins = draftPins.map(p => ({ ...p }));
+      camera.saveCal();
+      camera.rebuildOverlay(store.state.machine.bedWidth, store.state.machine.bedHeight);
+      syncOverlay();
+      closeModal('modal-camera-cal');
+      showToast('Calibrarea camerei (4 colturi) a fost salvata si aplicata!');
+    } catch (err) {
+      showToast(`Eroare calibrare: ${err.message}`, 3500);
+    }
+  });
+}
+
+// ---------- Laser Status & Controls UI ----------
+function updateLaserStatusUI() {
+  const { laser } = store.state;
+  const pill = $('status-pill');
+  const text = $('status-text');
+
+  pill.classList.remove('connected', 'disconnected', 'alarm');
+  if (!laser.connected) {
+    pill.classList.add('disconnected');
+    text.textContent = 'Offline';
+    $('btn-connect').textContent = '🔌 Conecteaza Laser USB (GRBL)';
+    $('btn-connect').className = 'btn primary full';
+  } else if (laser.state === 'Alarm') {
+    pill.classList.add('alarm');
+    text.textContent = 'ALARM';
+    $('btn-connect').textContent = '🔌 Deconecteaza USB';
+    $('btn-connect').className = 'btn danger full';
+  } else {
+    pill.classList.add('connected');
+    text.textContent = `${laser.state}`;
+    $('btn-connect').textContent = '🔌 Deconecteaza USB';
+    $('btn-connect').className = 'btn danger full';
+  }
+
+  $('pos-x').textContent = laser.wpos.x.toFixed(2);
+  $('pos-y').textContent = laser.wpos.y.toFixed(2);
+  $('pos-z').textContent = laser.wpos.z.toFixed(2);
+  $('machine-state').textContent = laser.connected ? laser.state : 'Offline';
+
+  $('btn-start-job').disabled = !laser.connected || laser.streaming;
+  $('btn-pause-job').disabled = !laser.connected || !laser.streaming;
+  $('btn-pause-job').textContent = laser.paused ? '▶ Relua' : '⏸ Pauza';
+  $('btn-stop-job').disabled = !laser.connected;
+
+  $('job-progress-fill').style.width = `${laser.progress}%`;
+  $('job-progress-pct').textContent = `${laser.progress}%`;
+  $('job-progress-lines').textContent = `${laser.sentLines} / ${laser.totalLines} linii`;
+}
+
+// ---------- File Imports (SVG / DXF / Raster / Project) ----------
+async function handleFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  const { bedWidth, bedHeight } = store.state.machine;
+
+  for (const file of files) {
+    const ext = file.name.split('.').pop().toLowerCase();
+    try {
+      if (ext === 'lburn' || ext === 'json') {
+        const txt = await file.text();
+        await store.loadProject(txt);
+        cad.fitBed();
+        showToast(`Proiect "${file.name}" incarcat.`);
+      } else if (ext === 'svg') {
+        const txt = await file.text();
+        const objs = importSVG(txt, { bedWidth, bedHeight, fileName: file.name.replace(/\.svg$/i, '') });
+        if (!objs.length) throw new Error('Nu au fost gasite trasee vectoriale in SVG.');
+        store.addObjects(objs);
+        cad.fitSelection();
+        showToast(`Importat SVG: ${objs.length} strat(uri) din ${file.name}`);
+      } else if (ext === 'dxf') {
+        const txt = await file.text();
+        const objs = importDXF(txt, { bedWidth, bedHeight, fileName: file.name.replace(/\.dxf$/i, '') });
+        if (!objs.length) throw new Error('Nu au fost gasite entitati vectoriale in DXF.');
+        store.addObjects(objs);
+        cad.fitSelection();
+        showToast(`Importat DXF: ${objs.length} strat(uri) din ${file.name}`);
+      } else if (['png', 'jpg', 'jpeg', 'bmp', 'webp'].includes(ext)) {
+        const imgObj = await loadImageFile(file, { bedWidth, bedHeight });
+        store.state.layers.C15.mode = 'image';
+        store.state.editor.activeLayerId = 'C15';
+        store.addObject(imgObj);
+        cad.fitSelection();
+        showToast(`Imagine "${file.name}" importata pe stratul C15 (Image).`);
+      } else {
+        showToast(`Format nesuportat: .${ext}`);
+      }
+    } catch (err) {
+      console.error(err);
+      showToast(`Eroare import ${file.name}: ${err.message}`, 4000);
+    }
+  }
+}
+
+// ---------- Modals ----------
+function openModal(id) { $(id).classList.remove('hidden'); }
+function closeModal(id) {
+  $(id).classList.add('hidden');
+  if (id === 'modal-preview') simulator.stop();
+}
+document.querySelectorAll('[data-close]').forEach(btn => {
+  btn.addEventListener('click', () => closeModal(btn.dataset.close));
+});
+
+function openPreviewModal() {
+  const result = generateGcode(store.state, { alignTransform: activeAlignTransform });
+  if (!result.gcode) {
+    showToast('Nu exista obiecte active pentru simulare/export.');
+    return;
+  }
+  store.state.lastGcode = result;
+  const s = result.stats;
+  $('preview-stats').innerHTML = `
+    <span>⏱ Timp: <strong>${formatDuration(s.estimatedSec)}</strong></span>
+    <span>🔥 Taiere: <strong>${(s.cutDistMm / 1000).toFixed(2)} m</strong></span>
+    <span>✈ Rapid: <strong>${(s.travelDistMm / 1000).toFixed(2)} m</strong></span>
+    <span>📄 Linii: <strong>${s.lineCount.toLocaleString()}</strong></span>
+    <span>📐 Zona: <strong>${s.bounds.width.toFixed(1)} × ${s.bounds.height.toFixed(1)} mm</strong></span>
+    ${activeAlignTransform ? `<span style="color:#22c55e;">✂ Print&Cut: <strong>Activ (${activeAlignTransform.angleDeg.toFixed(1)}°)</strong></span>` : ''}
+  `;
+  openModal('modal-preview');
+  setTimeout(() => {
+    simulator.showTravels = $('prev-travels').checked;
+    simulator.load(result.gcode, {
+      sMax: store.state.machine.sMax,
+      bedWidth: store.state.machine.bedWidth,
+      bedHeight: store.state.machine.bedHeight,
+    });
+    $('prev-slider').value = '1000';
+    $('prev-play').textContent = '▶ Play';
+  }, 30);
+}
+
+// ---------- Wire All Actions ----------
+function bindAllActions() {
+  // Split-mode Right Panel Tabs
+  document.querySelectorAll('[data-rtab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-rtab]').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('#panel-layers .tab-pane').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      $(`rtab-${btn.dataset.rtab}`).classList.add('active');
+    });
+  });
+
+  document.querySelectorAll('[data-ltab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-ltab]').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('#panel-laser .tab-pane').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      $(`ltab-${btn.dataset.ltab}`).classList.add('active');
+    });
+  });
+
+  // Top Bar Actions
+  $('btn-new').addEventListener('click', () => {
+    if (store.state.objects.length && !confirm('Stergi proiectul curent si incepi unul nou?')) return;
+    store.pushHistory();
+    store.state.objects = [];
+    store.state.editor.selectedIds = [];
+    store.state.projectName = 'Proiect Nou';
+    cad.tileOverlay = null;
+    store.notify('objects');
+    cad.render();
+  });
+
+  $('btn-save').addEventListener('click', () => {
+    const json = store.serializeProject();
+    const fname = (store.state.projectName || 'proiect').replace(/[^a-z0-9_-]/gi, '_') + '.lburn';
+    downloadFile(json, fname, 'application/json');
+    showToast(`Proiect salvat ca ${fname}`);
+  });
+
+  $('btn-open').addEventListener('click', () => $('file-open-project').click());
+  $('file-open-project').addEventListener('change', (e) => {
+    handleFiles(e.target.files);
+    e.target.value = '';
+  });
+
+  $('btn-import').addEventListener('click', () => $('file-import').click());
+  $('file-import').addEventListener('change', (e) => {
+    handleFiles(e.target.files);
+    e.target.value = '';
+  });
+
+  const exportGcode = () => {
+    const res = generateGcode(store.state, { alignTransform: activeAlignTransform });
+    if (!res.gcode) {
+      showToast('Nu exista trasee active de exportat.');
+      return;
+    }
+    const fname = (store.state.projectName || 'laser_job').replace(/[^a-z0-9_-]/gi, '_') + '.nc';
+    downloadFile(res.gcode, fname);
+    showToast(`G-code exportat (${res.stats.lineCount} linii, ~${formatDuration(res.stats.estimatedSec)}).`);
+  };
+  $('btn-export-gcode').addEventListener('click', exportGcode);
+  $('prev-export').addEventListener('click', exportGcode);
+
+  $('btn-preview').addEventListener('click', openPreviewModal);
+  $('prev-play').addEventListener('click', () => {
+    if (simulator.playing) {
+      simulator.stop();
+      $('prev-play').textContent = '▶ Play';
+    } else {
+      simulator.speedMultiplier = Number($('prev-speed').value) || 15;
+      simulator.play();
+      $('prev-play').textContent = '⏸ Pauza';
+    }
+  });
+  $('prev-slider').addEventListener('input', (e) => {
+    simulator.stop();
+    $('prev-play').textContent = '▶ Play';
+    simulator.setProgress(Number(e.target.value) / 1000);
+  });
+  $('prev-speed').addEventListener('change', (e) => {
+    simulator.speedMultiplier = Number(e.target.value) || 15;
+  });
+  $('prev-travels').addEventListener('change', (e) => {
+    simulator.showTravels = e.target.checked;
+    simulator.render();
+  });
+
+  // Edit Actions
+  $('btn-undo').addEventListener('click', () => { store.undo(); cad.render(); });
+  $('btn-redo').addEventListener('click', () => { store.redo(); cad.render(); });
+  $('btn-delete').addEventListener('click', () => { store.deleteSelected(); cad.render(); });
+
+  const duplicateSelection = () => {
+    const sel = store.getSelectedObjects();
+    if (!sel.length) return;
+    const clones = sel.map(o => {
+      const c = { ...o, id: genId(o.type), cx: o.cx + 10, cy: o.cy - 10 };
+      if (o.subpaths) c.subpaths = o.subpaths.map(sp => ({ closed: sp.closed, points: sp.points.map(p => ({ ...p })) }));
+      return c;
+    });
+    store.addObjects(clones);
+    cad.render();
+  };
+  $('btn-dup').addEventListener('click', duplicateSelection);
+
+  $('btn-flip-h').addEventListener('click', () => {
+    const sel = store.getSelectedObjects();
+    if (!sel.length) return;
+    store.pushHistory();
+    const b = getCombinedBounds(sel);
+    for (const o of sel) {
+      o.flipX = !o.flipX;
+      o.cx = 2 * b.cx - o.cx;
+      o.rotation = -(o.rotation || 0);
+    }
+    store.notify('transform');
+    cad.render();
+  });
+
+  $('btn-flip-v').addEventListener('click', () => {
+    const sel = store.getSelectedObjects();
+    if (!sel.length) return;
+    store.pushHistory();
+    const b = getCombinedBounds(sel);
+    for (const o of sel) {
+      o.flipY = !o.flipY;
+      o.cy = 2 * b.cy - o.cy;
+      o.rotation = -(o.rotation || 0);
+    }
+    store.notify('transform');
+    cad.render();
+  });
+
+  $('btn-center-bed').addEventListener('click', () => {
+    const sel = store.getSelectedObjects();
+    if (!sel.length) return;
+    store.pushHistory();
+    const b = getCombinedBounds(sel);
+    const dx = store.state.machine.bedWidth / 2 - b.cx;
+    const dy = store.state.machine.bedHeight / 2 - b.cy;
+    for (const o of sel) { o.cx += dx; o.cy += dy; }
+    store.notify('transform');
+    cad.render();
+  });
+
+  $('btn-fit-bed').addEventListener('click', () => cad.fitBed());
+  $('btn-fit-sel').addEventListener('click', () => cad.fitSelection());
+
+  // Offset Modal
+  $('btn-offset').addEventListener('click', () => {
+    const sel = store.getSelectedObjects().filter(o => o.type !== 'image');
+    if (!sel.length) {
+      showToast('Selecteaza cel putin o forma vectoriala pentru Offset.');
+      return;
+    }
+    openModal('modal-offset');
+  });
+
+  $('btn-apply-offset').addEventListener('click', () => {
+    const delta = Number($('offset-dist').value) || 0;
+    const delOrig = $('offset-delete-orig').checked;
+    const sel = store.getSelectedObjects().filter(o => o.type !== 'image');
+    if (!sel.length || Math.abs(delta) < 0.01) return;
+
+    store.pushHistory();
+    const created = [];
+    for (const obj of sel) {
+      const polys = getWorldPolylines(obj).map(sp => offsetPolyline(sp, delta));
+      const newObj = createPathObjectFromWorldSubpaths(polys, {
+        name: `${obj.name} Offset (${delta}mm)`,
+        layerId: obj.layerId,
+      });
+      if (newObj) created.push(newObj);
+    }
+    if (delOrig) {
+      const ids = new Set(sel.map(o => o.id));
+      store.state.objects = store.state.objects.filter(o => !ids.has(o.id));
+    }
+    store.addObjects(created, true, false);
+    closeModal('modal-offset');
+    cad.render();
+    showToast(`Contur offset de ${delta} mm generat.`);
+  });
+
+  // Grid Array Modal
+  $('btn-array').addEventListener('click', () => {
+    if (!store.getSelectedObjects().length) {
+      showToast('Selecteaza obiectele pe care vrei sa le multiplici in grila.');
+      return;
+    }
+    openModal('modal-array');
+  });
+
+  $('btn-apply-array').addEventListener('click', () => {
+    const cols = Math.max(1, Math.min(50, parseInt($('arr-cols').value, 10) || 1));
+    const rows = Math.max(1, Math.min(50, parseInt($('arr-rows').value, 10) || 1));
+    const gapX = Number($('arr-gapx').value) || 0;
+    const gapY = Number($('arr-gapy').value) || 0;
+    const sel = store.getSelectedObjects();
+    if (!sel.length || (cols === 1 && rows === 1)) return;
+
+    const b = getCombinedBounds(sel);
+    const stepX = b.width + gapX;
+    const stepY = b.height + gapY;
+    const created = [];
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (r === 0 && c === 0) continue;
+        for (const o of sel) {
+          const copy = { ...o, id: genId(o.type), cx: o.cx + c * stepX, cy: o.cy - r * stepY };
+          if (o.subpaths) copy.subpaths = o.subpaths.map(sp => ({ closed: sp.closed, points: sp.points.map(p => ({ ...p })) }));
+          created.push(copy);
+        }
+      }
+    }
+    store.addObjects(created);
+    closeModal('modal-array');
+    cad.render();
+    showToast(`Grila ${cols}×${rows} generata (${created.length} copii).`);
+  });
+
+  // Machine Settings Modal
+  const fillMachineForm = () => {
+    const m = store.state.machine;
+    $('ms-width').value = m.bedWidth;
+    $('ms-height').value = m.bedHeight;
+    $('ms-origin').value = m.originCorner;
+    $('ms-smax').value = m.sMax;
+    $('ms-lasermode').value = m.laserMode;
+    $('ms-travel').value = m.travelSpeed;
+    $('ms-frame-power').value = m.framePower;
+    $('ms-frame-speed').value = m.frameSpeed;
+    $('ms-baud').value = m.baudRate;
+    $('ms-start-gcode').value = m.startGcode;
+    $('ms-end-gcode').value = m.endGcode;
+  };
+
+  $('btn-machine-settings').addEventListener('click', () => {
+    fillMachineForm();
+    openModal('modal-machine');
+  });
+
+  $('btn-preset-x5pro').addEventListener('click', () => {
+    $('ms-width').value = 600;
+    $('ms-height').value = 600;
+    $('ms-origin').value = 'bottom-left';
+    $('ms-smax').value = 1000;
+    $('ms-lasermode').value = 'M4';
+    $('ms-travel').value = 8000;
+    $('ms-frame-power').value = 1.0;
+    $('ms-frame-speed').value = 3000;
+    $('ms-baud').value = 115200;
+    showToast('Profil Mecpow X5 Pro (600×600mm, 30W/33W) completat. Apasa Salveaza!');
+  });
+
+  $('ms-save').addEventListener('click', () => {
+    const m = store.state.machine;
+    m.bedWidth = Math.max(50, Number($('ms-width').value) || 600);
+    m.bedHeight = Math.max(50, Number($('ms-height').value) || 600);
+    m.originCorner = $('ms-origin').value;
+    m.sMax = Math.max(100, Number($('ms-smax').value) || 1000);
+    m.laserMode = $('ms-lasermode').value;
+    m.travelSpeed = Math.max(500, Number($('ms-travel').value) || 8000);
+    m.framePower = Math.max(0, Math.min(10, Number($('ms-frame-power').value) || 1.0));
+    m.frameSpeed = Math.max(200, Number($('ms-frame-speed').value) || 3000);
+    m.baudRate = Number($('ms-baud').value) || 115200;
+    m.startGcode = $('ms-start-gcode').value;
+    m.endGcode = $('ms-end-gcode').value;
+    store.saveMachineSettings();
+    closeModal('modal-machine');
+    cad.fitBed();
+    showToast('Setarile masinii au fost salvate.');
+  });
+
+  // Laser USB Connect & Job Controls
+  $('btn-connect').addEventListener('click', async () => {
+    if (grbl.connected) {
+      await grbl.disconnect();
+      return;
+    }
+    try {
+      await grbl.connect(store.state.machine.baudRate);
+      store.state.laser.connected = true;
+      store.state.laser.state = 'Idle';
+      updateLaserStatusUI();
+      showToast('Laser GRBL conectat prin USB!');
+    } catch (err) {
+      appendConsole('err', err.message);
+      showToast(err.message, 4500);
+    }
+  });
+
+  $('btn-start-job').addEventListener('click', async () => {
+    if (!grbl.connected) return showToast('Conecteaza laserul prin USB mai intai.');
+    const res = generateGcode(store.state, { alignTransform: activeAlignTransform });
+    if (!res.lines.length) return showToast('Nu exista obiecte active pentru gravare/taiere.');
+    try {
+      await grbl.streamGcode(res.lines);
+    } catch (err) {
+      showToast(err.message, 4000);
+    }
+  });
+
+  $('btn-pause-job').addEventListener('click', () => {
+    if (grbl.paused) grbl.resumeStream();
+    else grbl.pauseStream();
+  });
+
+  $('btn-stop-job').addEventListener('click', () => grbl.stopStream());
+
+  $('btn-frame-box').addEventListener('click', async () => {
+    if (!grbl.connected) return showToast('Conecteaza laserul USB pentru Framing.');
+    const cmds = generateFrameGcode(store.state, { hull: false });
+    if (!cmds.length) return showToast('Nu exista obiecte pe masa.');
+    await grbl.streamGcode(cmds);
+  });
+
+  $('btn-frame-hull').addEventListener('click', async () => {
+    if (!grbl.connected) return showToast('Conecteaza laserul USB pentru Framing.');
+    const cmds = generateFrameGcode(store.state, { hull: true });
+    if (!cmds.length) return showToast('Nu exista obiecte pe masa.');
+    await grbl.streamGcode(cmds);
+  });
+
+  // Job Origin & Options
+  $('sel-start-from').addEventListener('change', (e) => {
+    store.state.job.startFrom = e.target.value;
+  });
+  $('chk-cut-inner').addEventListener('change', (e) => {
+    store.state.machine.cutInnerFirst = e.target.checked;
+  });
+  $('chk-opt-paths').addEventListener('change', (e) => {
+    store.state.machine.optimizePaths = e.target.checked;
+  });
+  document.querySelectorAll('#job-origin-grid button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#job-origin-grid button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      store.state.job.jobOrigin = btn.dataset.origin;
+    });
+  });
+
+  // Move / Jog Controls
+  document.querySelectorAll('[data-jog]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!grbl.connected) return showToast('Laserul nu este conectat.');
+      const [sx, sy] = btn.dataset.jog.split(',').map(Number);
+      const step = Number($('jog-step').value) || 10;
+      const feed = Number($('jog-speed').value) || 3000;
+      grbl.jog(sx * step, sy * step, feed);
+    });
+  });
+
+  $('btn-home').addEventListener('click', () => grbl.home());
+  $('btn-unlock').addEventListener('click', () => grbl.unlock());
+  $('btn-set-origin').addEventListener('click', () => {
+    grbl.setZeroHere();
+    store.state.job.userOrigin = { x: store.state.laser.wpos.x, y: store.state.laser.wpos.y };
+    showToast('Origine setata (G92 X0 Y0).');
+  });
+  $('btn-go-origin').addEventListener('click', () => {
+    if (!grbl.connected) return showToast('Laserul nu este conectat.');
+    grbl.goToAbs(0, 0, Number($('jog-speed').value) || 3000);
+  });
+
+  $('btn-fire-laser').addEventListener('click', async () => {
+    if (!grbl.connected) return showToast('Laserul nu este conectat.');
+    const next = !store.state.laser.firing;
+    const pwr = Math.min(5, Math.max(0.1, Number($('fire-power').value) || 1.0));
+    await grbl.fireLaser(next, pwr, store.state.machine.sMax);
+    store.state.laser.firing = next;
+    $('btn-fire-laser').textContent = next ? '⛔ Opreste Laser' : '🔥 Fire Test';
+    $('btn-fire-laser').className = next ? 'btn danger full' : 'btn warning full';
+    cad.render();
+  });
+
+  // Console
+  const cmdHistory = [];
+  let histIdx = -1;
+  $('console-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const inp = $('console-input');
+    const cmd = inp.value.trim();
+    if (!cmd) return;
+    cmdHistory.push(cmd);
+    histIdx = cmdHistory.length;
+    grbl.sendLine(cmd);
+    inp.value = '';
+  });
+  $('console-input').addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp' && histIdx > 0) {
+      e.preventDefault();
+      $('console-input').value = cmdHistory[--histIdx];
+    } else if (e.key === 'ArrowDown' && histIdx < cmdHistory.length - 1) {
+      e.preventDefault();
+      $('console-input').value = cmdHistory[++histIdx];
+    }
+  });
+  document.querySelectorAll('[data-cmd]').forEach(btn => {
+    btn.addEventListener('click', () => grbl.sendLine(btn.dataset.cmd));
+  });
+  $('btn-soft-reset').addEventListener('click', () => grbl.stopStream());
+  $('btn-clear-console').addEventListener('click', () => { $('console-log').innerHTML = ''; });
+
+  // Drag & Drop File Import on Canvas
+  const wrap = $('canvas-wrap');
+  const overlay = $('drop-overlay');
+  wrap.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    overlay.classList.remove('hidden');
+  });
+  wrap.addEventListener('dragleave', (e) => {
+    if (!wrap.contains(e.relatedTarget)) overlay.classList.add('hidden');
+  });
+  wrap.addEventListener('drop', (e) => {
+    e.preventDefault();
+    overlay.classList.add('hidden');
+    if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files);
+  });
+
+  // Global Keyboard Shortcuts
+  window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      uiLayout.showRight = !uiLayout.showRight;
+      applyUiLayout();
+      return;
+    }
+    if (e.key === 'F2') {
+      e.preventDefault();
+      $('btn-zen-mode').click();
+      return;
+    }
+    if (e.key === '[') {
+      e.preventDefault();
+      uiLayout.showLeft = !uiLayout.showLeft;
+      applyUiLayout();
+      return;
+    }
+
+    if (ctrl && key === 'z') { e.preventDefault(); store.undo(); cad.render(); }
+    else if (ctrl && (key === 'y' || (e.shiftKey && key === 'z'))) { e.preventDefault(); store.redo(); cad.render(); }
+    else if (ctrl && key === 'd') { e.preventDefault(); duplicateSelection(); }
+    else if (ctrl && key === 'a') {
+      e.preventDefault();
+      store.setSelection(store.state.objects.map(o => o.id));
+      cad.render();
+    } else if (ctrl && key === 'c') {
+      store.state.editor.clipboard = store.getSelectedObjects().map(o => {
+        const c = { ...o };
+        if (o.subpaths) c.subpaths = o.subpaths.map(sp => ({ closed: sp.closed, points: sp.points.map(p => ({ ...p })) }));
+        delete c._previewCanvas;
+        delete c._previewKey;
+        return c;
+      });
+      showToast('Copiat in clipboard.');
+    } else if (ctrl && key === 'v' && store.state.editor.clipboard.length) {
+      const pasted = store.state.editor.clipboard.map(o => {
+        const c = { ...o, id: genId(o.type), cx: o.cx + 12, cy: o.cy - 12 };
+        if (o.subpaths) c.subpaths = o.subpaths.map(sp => ({ closed: sp.closed, points: sp.points.map(p => ({ ...p })) }));
+        return c;
+      });
+      store.addObjects(pasted);
+      cad.render();
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      if (store.state.editor.tool === 'node' && cad.selectedNode) {
+        cad.deleteSelectedNode();
+      } else {
+        store.deleteSelected();
+        cad.render();
+      }
+    } else if (!ctrl && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+      const sel = store.getSelectedObjects();
+      if (!sel.length) return;
+      e.preventDefault();
+      const step = e.shiftKey ? 10 : 1;
+      store.pushHistory();
+      for (const o of sel) {
+        if (key === 'arrowleft') o.cx -= step;
+        if (key === 'arrowright') o.cx += step;
+        if (key === 'arrowup') o.cy += step;
+        if (key === 'arrowdown') o.cy -= step;
+      }
+      store.notify('transform');
+      cad.render();
+    } else if (!ctrl) {
+      if (store.state.editor.tool === 'node') {
+        if (key === 's') { cad.smoothSelectedPath(); showToast('Curba netezita.'); return; }
+        if (key === 'c') { cad.toggleCloseSelectedPath(); return; }
+      }
+      if (key === 'v') setTool('select');
+      else if (key === 'n') setTool('node');
+      else if (key === 'l') setTool('line');
+      else if (key === 'r') setTool('rect');
+      else if (key === 'e') setTool('ellipse');
+      else if (key === 'p') setTool('polygon');
+      else if (key === 't') setTool('text');
+      else if (key === 'm') setTool('measure');
+      else if (key === 'h') setTool('pan');
+      else if (key === 'f') cad.fitBed();
+    }
+  });
+}
+
+// ---------- Seed Helpful Starter Design ----------
+function loadStarterDemo() {
+  const cx = store.state.machine.bedWidth / 2;
+  const cy = store.state.machine.bedHeight / 2;
+  const builtText = buildVectorText('LASERBURN', 14);
+
+  // Mecpow X5 Pro 30W friendly starter layer values
+  store.state.layers.C03.order = 0;
+  store.state.layers.C03.speed = 4500;
+  store.state.layers.C03.maxPower = 20;
+
+  store.state.layers.C00.order = 1;
+  store.state.layers.C00.speed = 3500;
+  store.state.layers.C00.maxPower = 18;
+
+  store.state.layers.C02.order = 2;
+  store.state.layers.C02.speed = 900;
+  store.state.layers.C02.maxPower = 85;
+  store.state.layers.C02.airAssist = true;
+
+  store.addObjects([
+    {
+      id: genId('rect'),
+      type: 'rect',
+      name: 'Contur Taiere (C02)',
+      layerId: 'C02',
+      cx, cy,
+      w: 140, h: 75, rx: 10,
+      rotation: 0, flipX: false, flipY: false,
+    },
+    {
+      id: genId('ellipse'),
+      type: 'ellipse',
+      name: 'Inel Gravare Fill (C03)',
+      layerId: 'C03',
+      cx: cx - 50, cy,
+      w: 20, h: 20,
+      rotation: 0, flipX: false, flipY: false,
+    },
+    {
+      id: genId('text'),
+      type: 'text',
+      name: 'Text Gravare (C00)',
+      layerId: 'C00',
+      text: 'LASERBURN',
+      fontSize: 14,
+      cx: cx + 12, cy,
+      w: builtText.width, h: builtText.height,
+      rotation: 0, flipX: false, flipY: false,
+    },
+  ], false, false);
+}
+
+// ---------- Bootstrap ----------
+store.subscribe((state, event) => {
+  renderPalette();
+  renderLayersPanel();
+  updatePropertiesBar();
+  if (event === 'tool') setTool(state.editor.tool);
+  cad.render();
+});
+
+loadUiLayout();
+bindLayoutControls();
+bindLayerEditor();
+bindMaterialFilters();
+bindPropertiesBar();
+bindPrintCut();
+bindCameraControls();
+bindAllActions();
+renderMaterialsList();
+loadStarterDemo();
+renderPalette();
+renderLayersPanel();
+updatePropertiesBar();
+updateLaserStatusUI();
+applyUiLayout();
+cad.fitBed();
+
+appendConsole('sys', 'LaserBurn Studio pregatit (Profil Mecpow X5 Pro 30W/33W, 600×600mm). Apasa Tab pentru a ascunde/afisa panoul dreapta.');
