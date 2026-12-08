@@ -16,6 +16,7 @@ export const TRANSLATIONS = {
     tb_sim_title: 'Previzualizare traseu & simulator laser',
     tb_machine: '⚙ Masina',
     tb_machine_title: 'Setari masina & GRBL',
+    tb_fullscreen_title: 'Ecran complet (Fullscreen)',
     tb_offline: 'Offline',
     tb_zen_restore: '◨ Arata Panouri',
 
@@ -245,6 +246,7 @@ export const TRANSLATIONS = {
     tb_sim_title: 'Toolpath preview & laser simulator',
     tb_machine: '⚙ Machine',
     tb_machine_title: 'Machine & GRBL settings',
+    tb_fullscreen_title: 'Toggle Fullscreen',
     tb_offline: 'Offline',
     tb_zen_restore: '◨ Show Panels',
 

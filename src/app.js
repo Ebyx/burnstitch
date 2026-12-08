@@ -284,6 +284,27 @@ function bindLayoutControls() {
   $('btn-zen-mode').addEventListener('click', toggleZen);
   $('btn-exit-zen').addEventListener('click', toggleZen);
 
+  // Browser Fullscreen Toggle
+  const btnFs = $('btn-fullscreen');
+  const syncFullscreenUI = () => {
+    const isFs = !!document.fullscreenElement;
+    btnFs.classList.toggle('active', isFs);
+    btnFs.textContent = isFs ? '🗗' : '⛶';
+    requestAnimationFrame(() => cad.resize());
+  };
+  btnFs.addEventListener('click', async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch (err) {
+      showToast(`Fullscreen: ${err.message}`);
+    }
+  });
+  document.addEventListener('fullscreenchange', syncFullscreenUI);
+
   $('btn-dock-mode').addEventListener('click', () => {
     uiLayout.compactMode = !uiLayout.compactMode;
     applyUiLayout();
