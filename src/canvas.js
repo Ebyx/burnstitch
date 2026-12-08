@@ -1158,16 +1158,36 @@ export class CadCanvas {
       ctx.strokeRect(bedX, bedY, bedW, bedH);
     }
 
-    // Machine Home Origin Marker (0,0)
-    const homePos = machine.originCorner === 'top-left'
-      ? this.worldToScreen(0, machine.bedHeight)
-      : this.worldToScreen(0, 0);
-    ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(homePos.x - 8, homePos.y); ctx.lineTo(homePos.x + 8, homePos.y);
-    ctx.moveTo(homePos.x, homePos.y - 8); ctx.lineTo(homePos.x, homePos.y + 8);
-    ctx.stroke();
+    // Machine Home Origin Marker (0,0) — Red crosshair (Laser Mode)
+    if (store.state.appMode !== 'embroidery') {
+      const homePos = machine.originCorner === 'top-left'
+        ? this.worldToScreen(0, machine.bedHeight)
+        : this.worldToScreen(0, 0);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(homePos.x - 8, homePos.y); ctx.lineTo(homePos.x + 8, homePos.y);
+      ctx.moveTo(homePos.x, homePos.y - 8); ctx.lineTo(homePos.x, homePos.y + 8);
+      ctx.stroke();
+
+      // LightBurn-style Green Square User Origin Marker
+      const uo = store.state.job.userOrigin;
+      if (uo && (store.state.job.startFrom === 'user' || uo.x !== 0 || uo.y !== 0)) {
+        const uy = machine.originCorner === 'top-left' ? (machine.bedHeight - uo.y) : uo.y;
+        const up = this.worldToScreen(uo.x, uy);
+        ctx.save();
+        ctx.fillStyle = '#22c55e';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(up.x - 5, up.y - 5, 10, 10);
+        ctx.strokeRect(up.x - 5, up.y - 5, 10, 10);
+        ctx.font = 'bold 10px monospace';
+        ctx.fillStyle = '#86efac';
+        ctx.textAlign = 'left';
+        ctx.fillText('Origin', up.x + 8, up.y + 3);
+        ctx.restore();
+      }
+    }
 
     // Render Objects
     const selectedSet = new Set(editor.selectedIds);

@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LaserBrodery — CAD/CAM Laser GRBL & Broderie Elna 830L</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=Bangers&family=Black+Ops+One&family=Bungee&family=Caveat:wght@700&family=Cinzel:wght@700&family=Dancing+Script:wght@700&family=Fredoka:wght@600&family=Great+Vibes&family=Lobster&family=Montserrat:wght@900&family=Oswald:wght@700&family=Pacifico&family=Playfair+Display:wght@700&family=Poiret+One&family=Rye&family=UnifrakturMaguntia&display=swap" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -348,6 +351,11 @@
                 </div>
               </div>
 
+              <div class="fs-filter-bar">
+                <label class="chk-row"><input type="checkbox" id="chk-fonts-ro-only" /> <span id="lbl-fonts-ro-only">Doar cu diacritice (<span class="ro-badge-inline">RO</span>)</span></label>
+                <span id="fs-font-count" class="fs-count">18 fonturi</span>
+              </div>
+
               <div class="font-grid" id="fs-font-grid"></div>
 
               <button id="btn-fs-load-ttf" class="btn full" data-i18n="emb_load_ttf">📂 Incarca font .TTF / .OTF</button>
@@ -481,6 +489,16 @@
                 <button data-origin="bl" class="active"></button><button data-origin="bc"></button><button data-origin="br"></button>
               </div>
             </div>
+
+            <!-- LightBurn-style User Origin Controls -->
+            <div class="user-origin-bar">
+              <div class="uo-btns">
+                <button id="btn-laser-set-origin" class="btn primary" data-i18n="btn_set_user_origin" title="Seteaza pozitia curenta a laserului ca Origine Utilizator (User Origin)">⌖ Set Origin</button>
+                <button id="btn-laser-go-origin" class="btn" data-i18n="btn_go_user_origin" title="Muta capul laser la Originea Utilizator salvata">↩ Go to Origin</button>
+                <button id="btn-laser-clear-origin" class="mini-btn" data-i18n="btn_clr_user_origin" title="Reseteaza Originea Utilizator la 0,0">✕ Clear</button>
+              </div>
+              <div id="user-origin-readout" class="uo-readout">User Origin: X 0.0 · Y 0.0 mm</div>
+            </div>
             </div>
 
             <!-- EMBROIDERY MACHINE CONTROLS (Elna eXpressive 830L) -->
@@ -545,8 +563,8 @@
                   <input type="number" id="fire-power" value="1.0" min="0.1" max="5" step="0.2" class="tiny-input" title="Focus Power (%)" /><span>%</span>
                 </div>
                 <div class="quick-move-btns">
-                  <button id="btn-set-origin" class="btn" data-i18n="btn_set0">⌖ Set 0,0</button>
-                  <button id="btn-go-origin" class="btn" data-i18n="btn_go0">↩ Mergi la 0</button>
+                  <button id="btn-set-origin" class="btn primary" data-i18n="btn_set_user_origin">⌖ Set Origin</button>
+                  <button id="btn-go-origin" class="btn" data-i18n="btn_go_user_origin">↩ Go to Origin</button>
                   <button id="btn-unlock" class="btn" data-i18n="btn_unlock">🔓 Unlock $X</button>
                 </div>
               </div>

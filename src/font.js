@@ -175,14 +175,34 @@ export function buildVectorText(text, capHeightMm = 20, letterSpacing = 1.2, lin
   };
 }
 
-// ---------- Extended Embroidery & Laser Font Catalog + Custom .TTF/.OTF + Curved Arc Text ----------
+// ---------- Extended Embroidery & Laser Font Catalog (18 Styles) + Custom .TTF/.OTF + Curved Arc Text ----------
 export const EMBROIDERY_FONTS = [
-  { id: 'script',  name: 'Caligrafic (Script)', css: 'italic 700 100px "Brush Script MT", "Segoe Script", "Lucida Handwriting", cursive', sample: 'Atelier' },
-  { id: 'block',   name: 'Bloc Satin',          css: '900 100px "Arial Black", "Segoe UI", Impact, sans-serif', sample: 'Atelier' },
-  { id: 'serif',   name: 'Monogram Serif',      css: '700 100px Georgia, "Times New Roman", serif', sample: 'Atelier' },
-  { id: 'rounded', name: 'Rotunjit',            css: '700 100px "Trebuchet MS", "Segoe UI", Verdana, sans-serif', sample: 'Atelier' },
-  { id: 'hershey', name: 'Single-Line (Rapid)', css: '500 100px "Consolas", monospace', sample: 'Atelier', isSingleLine: true },
+  // Fonts with full Romanian diacritics (ĂÂÎȘȚăâîșț)
+  { id: 'script',      name: 'Caligrafic (Script)', css: '400 100px "Pacifico", "Brush Script MT", "Segoe Script", cursive',           diacritics: true },
+  { id: 'dancing',     name: 'Caligrafic Fin',      css: '700 100px "Dancing Script", "Segoe Script", cursive',                         diacritics: true },
+  { id: 'greatvibes',  name: 'Caligrafic Nunta',    css: '400 100px "Great Vibes", "Brush Script MT", cursive',                         diacritics: true },
+  { id: 'caveat',      name: 'Scriere Mana',        css: '700 100px "Caveat", "Segoe Print", cursive',                                  diacritics: true },
+  { id: 'lobster',     name: 'Retro Script',        css: '400 100px "Lobster", "Brush Script MT", cursive',                             diacritics: true },
+  { id: 'block',       name: 'Bloc Satin',          css: '900 100px "Montserrat", "Arial Black", "Segoe UI", sans-serif',               diacritics: true },
+  { id: 'oswald',      name: 'Bloc Sport',          css: '700 100px "Oswald", "Impact", "Arial Narrow", sans-serif',                    diacritics: true },
+  { id: 'serif',       name: 'Monogram Serif',      css: '700 100px "Playfair Display", Georgia, "Times New Roman", serif',             diacritics: true },
+  { id: 'cinzel',      name: 'Serif Regal',         css: '700 100px "Cinzel", Georgia, serif',                                          diacritics: true },
+  { id: 'rounded',     name: 'Rotunjit (Copii)',    css: '600 100px "Fredoka", "Trebuchet MS", "Comic Sans MS", sans-serif',            diacritics: true },
+  { id: 'hershey',     name: 'Single-Line (Rapid)', css: '500 100px "Consolas", monospace',                                             diacritics: true, isSingleLine: true },
+
+  // Stylized / Decorative Embroidery Fonts (without full Romanian diacritics)
+  { id: 'alexbrush',   name: 'Script Clasic',       css: '400 100px "Alex Brush", "Brush Script MT", cursive',                          diacritics: false },
+  { id: 'bungee',      name: 'Varsity / Ecuson',    css: '400 100px "Bungee", "Impact", sans-serif',                                    diacritics: false },
+  { id: 'bangers',     name: 'Comic / Jucaus',      css: '400 100px "Bangers", "Impact", cursive',                                      diacritics: false },
+  { id: 'gothic',      name: 'Gotic / Blazon',      css: '400 100px "UnifrakturMaguntia", "Old English Text MT", serif',                diacritics: false },
+  { id: 'western',     name: 'Western / Piele',     css: '400 100px "Rye", Georgia, serif',                                             diacritics: false },
+  { id: 'stencil',     name: 'Stencil / Militar',   css: '400 100px "Black Ops One", "Stencil", sans-serif',                            diacritics: false },
+  { id: 'artdeco',     name: 'Art Deco',            css: '400 100px "Poiret One", "Century Gothic", sans-serif',                        diacritics: false },
 ];
+
+export function clearFontTraceCache() {
+  textTraceCache.clear();
+}
 
 const customFonts = [];
 const textTraceCache = new Map();

@@ -7,7 +7,7 @@ import {
   offsetPolyline,
   createPathObjectFromWorldSubpaths,
 } from './geometry.js';
-import { buildVectorText, buildRichVectorText, getAllFonts, registerCustomFont } from './font.js';
+import { buildVectorText, buildRichVectorText, getAllFonts, registerCustomFont, clearFontTraceCache } from './font.js';
 import { importSVG, importDXF, importGcode, importLightBurn, loadImageFile } from './importers.js';
 import { generateGcode, generateFrameGcode } from './cam.js';
 import { GrblController } from './grbl.js';
@@ -714,14 +714,23 @@ function activateEmbTab(tab) {
 function renderFontGallery() {
   const grid = $('fs-font-grid');
   if (!grid) return;
+  const roOnly = !!$('chk-fonts-ro-only')?.checked;
   const sampleTxt = ($('fs-text-input')?.value || 'Atelier').trim().slice(0, 14) || 'Atelier';
+  const fonts = getAllFonts().filter(f => !roOnly || f.diacritics || f.isCustom);
+  if ($('fs-font-count')) {
+    $('fs-font-count').textContent = `${fonts.length} ${getLang() === 'en' ? 'fonts' : 'fonturi'}`;
+  }
   grid.innerHTML = '';
-  for (const f of getAllFonts()) {
+  for (const f of fonts) {
     const card = document.createElement('button');
     card.type = 'button';
-    card.className = 'font-card' + (f.id === activeFontId ? ' active' : '');
-    const previewCss = f.css.replace('100px', '20px');
+    card.className = 'font-card' + (f.id === activeFontId ? ' active' : '') + (f.diacritics ? ' has-ro' : '');
+    const previewCss = f.css.replace('100px', '21px');
+    const badge = f.diacritics
+      ? `<span class="fc-ro-badge" title="Suporta diacritice romanesti: Ă Â Î Ș Ț">RO</span>`
+      : (f.isCustom ? `<span class="fc-ro-badge" title="Font personalizat .TTF/.OTF">TTF</span>` : '');
     card.innerHTML = `
+      ${badge}
       <span class="fc-sample" style="font:${previewCss};">${sampleTxt}</span>
       <span class="fc-name">${f.name}</span>
     `;
@@ -998,6 +1007,14 @@ function bindEmbroideryControls() {
   });
 
   // Dedicated Embroidery Font Studio Controls
+  $('chk-fonts-ro-only').addEventListener('change', renderFontGallery);
+  if (document.fonts?.ready) {
+    document.fonts.ready.then(() => {
+      clearFontTraceCache();
+      renderFontGallery();
+      cad.render();
+    });
+  }
   $('fs-text-input').addEventListener('input', () => {
     renderFontGallery();
     applyFontStudioToSelected();
@@ -2381,9 +2398,66 @@ function bindAllActions() {
     await grbl.streamGcode(cmds);
   });
 
-  // Job Origin & Options
+  // Job Origin & LightBurn-style User Origin (Set Origin / Go to Origin / Clear)
+  const updateUserOriginUI = () => {
+    const uo = store.state.job.userOrigin || { x: 0, y: 0 };
+    const el = $('user-origin-readout');
+    if (el) el.textContent = `User Origin: X ${uo.x.toFixed(1)} · Y ${uo.y.toFixed(1)} mm`;
+    try { localStorage.setItem('laserburn_user_origin_v1', JSON.stringify(uo)); } catch { /* ignore */ }
+  };
+
+  try {
+    const savedUo = JSON.parse(localStorage.getItem('laserburn_user_origin_v1') || 'null');
+    if (savedUo && Number.isFinite(savedUo.x) && Number.isFinite(savedUo.y)) {
+      store.state.job.userOrigin = { x: savedUo.x, y: savedUo.y };
+    }
+  } catch { /* ignore */ }
+  updateUserOriginUI();
+
+  const doSetUserOrigin = () => {
+    if (!grbl.connected) {
+      showToast(getLang() === 'en'
+        ? 'Connect USB laser first to save its current position as User Origin.'
+        : 'Conecteaza laserul prin USB pentru a salva pozitia curenta ca Origine (Set Origin).');
+      return;
+    }
+    const x = Math.round(store.state.laser.wpos.x * 100) / 100;
+    const y = Math.round(store.state.laser.wpos.y * 100) / 100;
+    store.state.job.userOrigin = { x, y };
+    store.state.job.startFrom = 'user';
+    $('sel-start-from').value = 'user';
+    updateUserOriginUI();
+    cad.render();
+    showToast(getLang() === 'en'
+      ? `User Origin set at X${x.toFixed(1)} Y${y.toFixed(1)} mm.`
+      : `Origine salvata (Set Origin): X${x.toFixed(1)} Y${y.toFixed(1)} mm.`);
+  };
+
+  const doGoToUserOrigin = () => {
+    if (!grbl.connected) {
+      showToast(getLang() === 'en' ? 'Laser is not connected.' : 'Laserul nu este conectat.');
+      return;
+    }
+    const uo = store.state.job.userOrigin || { x: 0, y: 0 };
+    const feed = Number($('jog-speed').value) || 3000;
+    grbl.goToAbs(uo.x, uo.y, feed);
+    showToast(`Mergi la Origine -> X${uo.x.toFixed(1)} Y${uo.y.toFixed(1)} mm`);
+  };
+
+  const doClearUserOrigin = () => {
+    store.state.job.userOrigin = { x: 0, y: 0 };
+    updateUserOriginUI();
+    cad.render();
+    showToast(getLang() === 'en' ? 'User Origin cleared (0, 0).' : 'Origine Utilizator resetata la 0, 0.');
+  };
+
+  $('btn-laser-set-origin').addEventListener('click', doSetUserOrigin);
+  $('btn-laser-go-origin').addEventListener('click', doGoToUserOrigin);
+  $('btn-laser-clear-origin').addEventListener('click', doClearUserOrigin);
+
   $('sel-start-from').addEventListener('change', (e) => {
     store.state.job.startFrom = e.target.value;
+    cad.render();
   });
   $('chk-cut-inner').addEventListener('change', (e) => {
     store.state.machine.cutInnerFirst = e.target.checked;
@@ -2412,15 +2486,8 @@ function bindAllActions() {
 
   $('btn-home').addEventListener('click', () => grbl.home());
   $('btn-unlock').addEventListener('click', () => grbl.unlock());
-  $('btn-set-origin').addEventListener('click', () => {
-    grbl.setZeroHere();
-    store.state.job.userOrigin = { x: store.state.laser.wpos.x, y: store.state.laser.wpos.y };
-    showToast('Origine setata (G92 X0 Y0).');
-  });
-  $('btn-go-origin').addEventListener('click', () => {
-    if (!grbl.connected) return showToast('Laserul nu este conectat.');
-    grbl.goToAbs(0, 0, Number($('jog-speed').value) || 3000);
-  });
+  $('btn-set-origin').addEventListener('click', doSetUserOrigin);
+  $('btn-go-origin').addEventListener('click', doGoToUserOrigin);
 
   $('btn-fire-laser').addEventListener('click', async () => {
     if (!grbl.connected) return showToast('Laserul nu este conectat.');
