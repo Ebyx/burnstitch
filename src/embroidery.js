@@ -628,7 +628,7 @@ function encodeDstTriplet(dx, dy, jump, colorChange) {
   return [b0, b1, b2];
 }
 
-export function encodeDST(plan, designName = 'LASERBURN') {
+export function encodeDST(plan, designName = 'LASERBRODERY') {
   const records = [];
   let cx = 0, cy = 0;
 

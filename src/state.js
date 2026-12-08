@@ -365,7 +365,7 @@ class Store {
   serializeProject() {
     return JSON.stringify({
       version: 1,
-      app: 'LaserBurn Studio',
+      app: 'LaserBrodery',
       projectName: this.state.projectName,
       appMode: this.state.appMode,
       embroidery: this.state.embroidery,

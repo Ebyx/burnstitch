@@ -1100,31 +1100,57 @@ export class CadCanvas {
       const hTL = this.worldToScreen(hMinX, hMaxY);
       const hBR = this.worldToScreen(hMaxX, hMinY);
       const hwPx = hBR.x - hTL.x, hhPx = hBR.y - hTL.y;
+      const rad = Math.min(34, hwPx * 0.12, hhPx * 0.12);
+
+      const drawRoundRect = (x, y, rw, rh, r) => {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + rw - r, y);
+        ctx.quadraticCurveTo(x + rw, y, x + rw, y + r);
+        ctx.lineTo(x + rw, y + rh - r);
+        ctx.quadraticCurveTo(x + rw, y + rh, x + rw - r, y + rh);
+        ctx.lineTo(x + r, y + rh);
+        ctx.quadraticCurveTo(x, y + rh, x, y + rh - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+      };
 
       ctx.save();
-      ctx.fillStyle = fits ? 'rgba(34, 197, 94, 0.04)' : 'rgba(239, 68, 68, 0.06)';
-      ctx.fillRect(hTL.x, hTL.y, hwPx, hhPx);
-      ctx.strokeStyle = fits ? '#22c55e' : '#ef4444';
-      ctx.lineWidth = 2.2;
+      // Outer realistic double-rim hoop frame (like Elna eXpressive 830L hoop!)
+      const rim = Math.max(8, Math.min(18, hwPx * 0.045));
+      drawRoundRect(hTL.x - rim, hTL.y - rim, hwPx + rim * 2, hhPx + rim * 2, rad + rim * 0.6);
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.55)';
+      ctx.fill();
+      ctx.strokeStyle = fits ? 'rgba(148, 163, 184, 0.45)' : 'rgba(239, 68, 68, 0.65)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Inner stitchable hoop area
+      drawRoundRect(hTL.x, hTL.y, hwPx, hhPx, rad);
+      ctx.fillStyle = fits ? 'rgba(15, 23, 42, 0.55)' : 'rgba(239, 68, 68, 0.08)';
+      ctx.fill();
+      ctx.strokeStyle = fits ? 'rgba(52, 211, 153, 0.85)' : '#ef4444';
+      ctx.lineWidth = 2;
       ctx.setLineDash(fits ? [] : [8, 5]);
-      ctx.strokeRect(hTL.x, hTL.y, hwPx, hhPx);
+      ctx.stroke();
       ctx.setLineDash([]);
 
       // Hoop Center Crosshair
       const hCenterS = this.worldToScreen(hCx, hCy);
-      ctx.strokeStyle = 'rgba(34, 197, 94, 0.55)';
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.45)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(hCenterS.x - 10, hCenterS.y); ctx.lineTo(hCenterS.x + 10, hCenterS.y);
       ctx.moveTo(hCenterS.x, hCenterS.y - 10); ctx.lineTo(hCenterS.x, hCenterS.y + 10);
       ctx.stroke();
 
-      // Hoop Header Badge
-      const badge = `🧵 Elna 830L · ${hoop.id} (${hoop.width}×${hoop.height} mm)${fits ? '' : ' — ⚠ EXCEEDS HOOP'}`;
-      ctx.font = 'bold 11px monospace';
-      ctx.fillStyle = fits ? '#86efac' : '#fca5a5';
-      ctx.textAlign = 'left';
-      ctx.fillText(badge, hTL.x + 6, hTL.y - 7);
+      // Centered Hoop Header Label (matches mockup!)
+      const badge = `Elna eXpressive 830L · ${hoop.id} (${hoop.width} × ${hoop.height} mm)${fits ? '' : ' — ⚠ EXCEEDS HOOP'}`;
+      ctx.font = 'bold 12px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = fits ? '#4ade80' : '#fca5a5';
+      ctx.textAlign = 'center';
+      ctx.fillText(badge, hTL.x + hwPx / 2, hTL.y - rim - 8);
       ctx.restore();
     } else {
       ctx.strokeStyle = '#38bdf8';
@@ -1554,8 +1580,12 @@ export class CadCanvas {
     const stType = layer.emb?.stitchType || 'running';
 
     if (isEmb && !layer.isTool) {
-      if (stType === 'satin' || stType === 'applique') {
-        ctx.lineWidth = Math.max(2.5, Math.min(14, (layer.emb?.satinWidth || 3.2) * this.zoom * 0.7));
+      if (obj.type === 'text' && (stType === 'satin' || stType === 'tatami')) {
+        // Rich filled thread rendering for traced Satin/Tatami embroidery fonts!
+        ctx.strokeStyle = isSelected ? '#93c5fd' : layer.color;
+        ctx.lineWidth = 1.6;
+      } else if (stType === 'satin' || stType === 'applique') {
+        ctx.lineWidth = Math.max(2.5, Math.min(12, (layer.emb?.satinWidth || 3.2) * this.zoom * 0.55));
       } else if (stType === 'triple') {
         ctx.lineWidth = isSelected ? 3.0 : 2.4;
       } else {
@@ -1568,7 +1598,7 @@ export class CadCanvas {
     if (layer.isTool) ctx.setLineDash([6, 4]);
 
     const showFill = isEmb
-      ? (stType === 'tatami' && !layer.isTool)
+      ? ((stType === 'tatami' || (obj.type === 'text' && stType === 'satin')) && !layer.isTool)
       : ((layer.mode === 'fill' || layer.mode === 'fill+line') && !layer.isTool);
 
     ctx.beginPath();
@@ -1584,7 +1614,7 @@ export class CadCanvas {
     }
 
     if (showFill) {
-      ctx.fillStyle = this._hexWithAlpha(layer.color, 0.28);
+      ctx.fillStyle = this._hexWithAlpha(layer.color, isEmb ? 0.78 : 0.28);
       ctx.fill('evenodd');
     }
     ctx.stroke();

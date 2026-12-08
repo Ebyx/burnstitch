@@ -320,8 +320,14 @@ const curvedTxt = buildRichVectorText('ATELIER', { fontId: 'hershey', fontSize: 
 assert.ok(curvedTxt.subpaths.length === flatTxt.subpaths.length, 'Arc warping must preserve all strokes');
 assert.ok(curvedTxt.height > flatTxt.height * 1.15, `Curved 60° arc text should be taller than flat (${curvedTxt.height} vs ${flatTxt.height})`);
 
-console.log('18. Verificare fisiere HTML, CSS & Launcher...');
-assert.ok(fs.existsSync(path.join(root, 'index.html')));
+console.log('18. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
+const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const openDivs = (html.match(/<div\b/gi) || []).length;
+const closeDivs = (html.match(/<\/div>/gi) || []).length;
+assert.equal(openDivs, closeDivs, `Unbalanced <div> tags in index.html: ${openDivs} open vs ${closeDivs} close!`);
+const idMatches = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+const dupIds = idMatches.filter((id, i) => idMatches.indexOf(id) !== i);
+assert.equal(dupIds.length, 0, `Duplicate HTML IDs found: ${dupIds.join(', ')}`);
 assert.ok(fs.existsSync(path.join(root, 'styles.css')));
 assert.ok(fs.existsSync(path.join(root, 'server.js')));
 assert.ok(fs.existsSync(path.join(root, 'start.bat')));

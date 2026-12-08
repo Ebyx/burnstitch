@@ -117,7 +117,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, '127.0.0.1', () => {
   const url = `http://localhost:${PORT}`;
-  console.log(`LaserBurn Studio ruleaza la ${url}`);
+  console.log(`LaserBrodery ruleaza la ${url}`);
   console.log('Deschide adresa in Google Chrome sau Microsoft Edge pentru conectare USB GRBL & Elna EmbroideryEditor.');
   console.log('Apasa Ctrl+C pentru a opri serverul.');
 

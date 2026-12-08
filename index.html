@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LaserBurn Studio — CAD/CAM & Control Laser GRBL (Mecpow X5 Pro)</title>
+  <title>LaserBrodery — CAD/CAM Laser GRBL & Broderie Elna 830L</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -12,7 +12,7 @@
     <header class="topbar">
       <div class="brand">
         <span class="brand-icon">✦</span>
-        <span class="brand-name">LaserBurn</span>
+        <span class="brand-name">LaserBrodery</span>
       </div>
 
       <!-- MODE SWITCHER: Laser (Mecpow X5 Pro) <-> Embroidery (Elna eXpressive 830L) -->
@@ -250,9 +250,7 @@
 
               <!-- Fill-specific settings -->
               <div class="le-sub" id="le-fill-opts">
-                <!-- LASER LAYER SETTINGS -->
-              <div id="le-laser-box">
-              <div class="le-grid">
+                <div class="le-grid">
                   <label><span data-i18n="le_interval">Interval linii (mm)</span>
                     <input type="number" id="le-interval" min="0.03" max="5" step="0.01" />
                   </label>
@@ -269,9 +267,7 @@
 
               <!-- Image-specific settings -->
               <div class="le-sub" id="le-image-opts">
-                <!-- LASER LAYER SETTINGS -->
-              <div id="le-laser-box">
-              <div class="le-grid">
+                <div class="le-grid">
                   <label><span data-i18n="le_dither">Algoritm Dither</span>
                     <select id="le-dither">
                       <option value="floyd" data-i18n="le_dither_floyd">Floyd-Steinberg</option>

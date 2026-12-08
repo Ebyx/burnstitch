@@ -1,6 +1,6 @@
-# LaserBurn Studio
+# LaserBrodery
 
-Software CAD/CAM și control live pentru gravare și tăiere cu laser **GRBL 1.1**, inspirat din LightBurn — cu profil și bibliotecă de materiale preconfigurate pentru **Mecpow X5 Pro (30W / 33W, 600×600 mm)**.
+Software CAD/CAM pentru gravare/tăiere cu laser **GRBL 1.1** (**Mecpow X5 Pro 30W/33W**) și digitizare de broderie (**Elna eXpressive 830L** — `.JEF` / `.DST` + integrare *EmbroideryEditor*).
 
 🌐 **Acces direct din browser (GitHub Pages):** `https://ebyx.github.io/laserburn-studio/` *(după activarea Pages în Settings → Pages → Branch: `main` / `/ (root)`)*
 

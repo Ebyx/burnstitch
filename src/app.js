@@ -145,11 +145,16 @@ const cad = new CadCanvas($('cad-canvas'), {
       const letterSpacing = Number($('fs-spacing')?.value) || 1.5;
       const arcDeg = Number($('fs-arc')?.value) || 0;
       const built = buildRichVectorText(content, { fontId, fontSize, letterSpacing, arcDeg });
+      const lid = store.state.editor.activeLayerId === 'T1' ? 'C08' : store.state.editor.activeLayerId;
+      const layer = store.state.layers[lid];
+      if (layer && layer.emb && layer.emb.stitchType === 'running' && fontId !== 'hershey') {
+        layer.emb.stitchType = 'satin';
+      }
       store.addObject({
         id: genId('text'),
         type: 'text',
         name: `Text: ${content.slice(0, 18)}`,
-        layerId: store.state.editor.activeLayerId,
+        layerId: lid,
         text: content,
         fontId,
         fontSize,
@@ -1019,7 +1024,9 @@ function bindEmbroideryControls() {
     const built = buildRichVectorText(content, { fontId: activeFontId, fontSize, letterSpacing, arcDeg });
     const lid = store.state.editor.activeLayerId === 'T1' ? 'C08' : store.state.editor.activeLayerId;
     const layer = store.state.layers[lid];
-    if (layer && layer.emb && !layer.emb.stitchType) layer.emb.stitchType = 'satin';
+    if (layer && layer.emb && layer.emb.stitchType === 'running' && activeFontId !== 'hershey') {
+      layer.emb.stitchType = 'satin';
+    }
     store.addObject({
       id: genId('text'),
       type: 'text',
@@ -2563,7 +2570,7 @@ function bindAllActions() {
 function loadStarterDemo() {
   const cx = store.state.machine.bedWidth / 2;
   const cy = store.state.machine.bedHeight / 2;
-  const builtText = buildVectorText('LASERBURN', 14);
+  const builtText = buildVectorText('LASERBRODERY', 14);
 
   // Mecpow X5 Pro 30W friendly starter layer values
   store.state.layers.C03.order = 0;
@@ -2603,7 +2610,7 @@ function loadStarterDemo() {
       type: 'text',
       name: 'Text Gravare (C00)',
       layerId: 'C00',
-      text: 'LASERBURN',
+      text: 'LASERBRODERY',
       fontSize: 14,
       cx: cx + 12, cy,
       w: builtText.width, h: builtText.height,
@@ -2642,4 +2649,4 @@ applyUiLayout();
 applyLanguage();
 setAppMode(store.state.appMode || 'laser', true);
 
-appendConsole('sys', 'LaserBurn Studio pregatit (Profil Mecpow X5 Pro 30W/33W, 600×600mm). Apasa Tab pentru a ascunde/afisa panoul dreapta.');
+appendConsole('sys', 'LaserBrodery pregatit (Mecpow X5 Pro 30W/33W & Elna eXpressive 830L). Apasa Tab pentru a ascunde/afisa panoul dreapta.');

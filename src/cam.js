@@ -82,7 +82,7 @@ export function generateGcode(state, { onlySelected = false, alignTransform = nu
   const travelSpeed = Math.max(100, Number(machine.travelSpeed) || 4000);
 
   const lines = [];
-  lines.push(`; LaserBurn Studio - GRBL G-code`);
+  lines.push(`; LaserBrodery - GRBL G-code`);
   lines.push(`; Proiect: ${state.projectName}`);
   lines.push(`; Mod coordonate: ${job.startFrom} | Limite: ${fmt(bounds.width)}x${fmt(bounds.height)} mm`);
 

@@ -38,7 +38,7 @@ function Find-EmbroideryEditor {
 $Listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
 $Listener.Start()
 
-Write-Host "LaserBurn Studio ruleaza la $Url (Windows PowerShell — fara instalari)" -ForegroundColor Cyan
+Write-Host "LaserBrodery ruleaza la $Url (Windows PowerShell — fara instalari)" -ForegroundColor Cyan
 Write-Host "Deschide adresa in Google Chrome sau Microsoft Edge pentru conectare USB GRBL & Elna EmbroideryEditor." -ForegroundColor Gray
 Write-Host "Apasa Ctrl+C pentru a opri serverul." -ForegroundColor Yellow
 
