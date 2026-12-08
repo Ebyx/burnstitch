@@ -1,5 +1,5 @@
 // 2D Computational Geometry, Transforms, Offsetting, Scanline Fill & Path Optimization
-import { buildVectorText } from './font.js';
+import { buildVectorText, buildRichVectorText } from './font.js';
 
 export const DEG2RAD = Math.PI / 180;
 export const RAD2DEG = 180 / Math.PI;
@@ -103,7 +103,12 @@ export function getLocalPolylines(obj) {
   }
 
   if (obj.type === 'text') {
-    const built = buildVectorText(obj.text || 'LASER', obj.fontSize || 20);
+    const built = buildRichVectorText(obj.text || 'Atelier', {
+      fontId: obj.fontId || 'hershey',
+      fontSize: obj.fontSize || 20,
+      letterSpacing: obj.letterSpacing ?? 1.2,
+      arcDeg: obj.arcDeg || 0,
+    });
     const sx = built.width > 0 ? (obj.w || built.width) / built.width : 1;
     const sy = built.height > 0 ? (obj.h || built.height) / built.height : 1;
     return built.subpaths.map(sp => ({

@@ -510,6 +510,92 @@ html, body { height: 100%; overflow: hidden; background: var(--bg-0); color: var
   border-radius: 4px; padding: 6px 8px; font-size: 10px; color: var(--text-dim); line-height: 1.4;
 }
 
+/* CLEAN MODE VISIBILITY (Hides all Laser clutter in Embroidery Mode!) */
+body.mode-embroidery .laser-only { display: none !important; }
+body:not(.mode-embroidery) .emb-only { display: none !important; }
+body.mode-embroidery .right-dock .split-only { display: none !important; }
+body.mode-embroidery .right-dock .panel { border-bottom: none; flex: 1; display: none; }
+body.mode-embroidery .right-dock .panel.emb-panel-active { display: flex; }
+
+.hoop-pill {
+  background: rgba(34, 197, 94, 0.14) !important;
+  border-color: rgba(34, 197, 94, 0.5) !important;
+  color: #bbf7d0 !important;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.emb-ctab.active { background: #15803d !important; border-color: var(--green) !important; color: #fff !important; }
+
+/* Friendly Round Thread Swatches in Embroidery Mode */
+body.mode-embroidery .pal-swatch {
+  min-width: 19px; width: 19px; height: 19px; padding: 0; border-radius: 50%;
+  font-size: 0; color: transparent; text-shadow: none;
+  box-shadow: inset 0 -2px 3px rgba(0,0,0,0.35), 0 0 0 1px rgba(255,255,255,0.18);
+}
+body.mode-embroidery .pal-swatch.active {
+  transform: scale(1.18);
+  border-color: #fff;
+  box-shadow: 0 0 0 2px var(--green);
+}
+.emb-bottom-summary {
+  font-family: var(--font-mono); font-size: 11px; color: #86efac;
+  white-space: nowrap; flex-shrink: 0; padding-left: 8px; border-left: 1px solid var(--border);
+}
+
+/* Visual Stitch Type Cards */
+.stitch-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 5px; }
+.st-card {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  padding: 7px 4px; background: var(--bg-0); color: var(--text-dim);
+  border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
+  transition: all 0.14s;
+}
+.st-card span { font-family: var(--font-mono); font-size: 13px; font-weight: 700; letter-spacing: -1px; }
+.st-card small { font-size: 10px; font-weight: 600; }
+.st-card:hover { border-color: var(--border-light); color: var(--text); background: var(--bg-3); }
+.st-card.active { background: rgba(34, 197, 94, 0.18); border-color: var(--green); color: #86efac; }
+
+/* Dedicated Embroidery Fonts & Lettering Studio */
+.font-studio { display: flex; flex-direction: column; gap: 9px; }
+.fs-label { font-size: 11px; color: var(--text-dim); font-weight: 600; display: block; margin-bottom: 4px; }
+.fs-input-wrap { display: flex; gap: 5px; }
+#fs-text-input {
+  flex: 1; background: var(--bg-0); color: var(--text); border: 1px solid var(--border);
+  border-radius: 5px; padding: 6px 9px; font-size: 13px; font-weight: 600;
+}
+#fs-text-input:focus { outline: none; border-color: var(--green); }
+
+.font-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-height: 195px; overflow-y: auto; padding-right: 2px; }
+.font-card {
+  background: var(--bg-0); border: 1px solid var(--border); border-radius: 6px;
+  padding: 8px 6px 6px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  transition: all 0.14s; text-align: center;
+}
+.font-card:hover { border-color: var(--border-light); background: var(--bg-2); }
+.font-card.active { border-color: var(--green); background: rgba(34, 197, 94, 0.14); }
+.font-card .fc-sample { font-size: 20px; line-height: 1.2; color: #f8fafc; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.font-card .fc-name { font-size: 10px; color: var(--text-dim); }
+.font-card.active .fc-name { color: #86efac; font-weight: 600; }
+
+.fs-sliders { display: flex; flex-direction: column; gap: 7px; background: var(--bg-2); padding: 8px; border-radius: 6px; border: 1px solid var(--border); }
+.fs-slider-item { display: flex; flex-direction: column; gap: 2px; }
+.fs-slider-head { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-dim); }
+.fs-slider-head strong { color: #86efac; font-family: var(--font-mono); }
+.fs-sliders input[type="range"] { accent-color: var(--green); cursor: pointer; }
+
+/* Visual 2x2 Elna Hoop Cards */
+.hoop-cards-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.hoop-card {
+  background: var(--bg-0); border: 1px solid var(--border); border-radius: 5px;
+  padding: 6px 7px; cursor: pointer; text-align: left; display: flex; flex-direction: column; gap: 2px;
+}
+.hoop-card strong { font-size: 11px; color: var(--text); font-family: var(--font-mono); }
+.hoop-card small { font-size: 10px; color: var(--text-dim); }
+.hoop-card:hover { border-color: var(--border-light); background: var(--bg-2); }
+.hoop-card.active { border-color: var(--green); background: rgba(34, 197, 94, 0.16); }
+.hoop-card.active strong { color: #86efac; }
+
+
 
 
 

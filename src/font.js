@@ -174,3 +174,326 @@ export function buildVectorText(text, capHeightMm = 20, letterSpacing = 1.2, lin
     height: Math.max(1, maxY - minY),
   };
 }
+
+// ---------- Extended Embroidery & Laser Font Catalog + Custom .TTF/.OTF + Curved Arc Text ----------
+export const EMBROIDERY_FONTS = [
+  { id: 'script',  name: 'Caligrafic (Script)', css: 'italic 700 100px "Brush Script MT", "Segoe Script", "Lucida Handwriting", cursive', sample: 'Atelier' },
+  { id: 'block',   name: 'Bloc Satin',          css: '900 100px "Arial Black", "Segoe UI", Impact, sans-serif', sample: 'Atelier' },
+  { id: 'serif',   name: 'Monogram Serif',      css: '700 100px Georgia, "Times New Roman", serif', sample: 'Atelier' },
+  { id: 'rounded', name: 'Rotunjit',            css: '700 100px "Trebuchet MS", "Segoe UI", Verdana, sans-serif', sample: 'Atelier' },
+  { id: 'hershey', name: 'Single-Line (Rapid)', css: '500 100px "Consolas", monospace', sample: 'Atelier', isSingleLine: true },
+];
+
+const customFonts = [];
+const textTraceCache = new Map();
+
+export function getAllFonts() {
+  return [...EMBROIDERY_FONTS, ...customFonts];
+}
+
+export async function registerCustomFont(file) {
+  if (typeof FontFace === 'undefined' || typeof document === 'undefined') {
+    throw new Error('FontFace API indisponibil.');
+  }
+  const buf = await file.arrayBuffer();
+  const base = file.name.replace(/\.[^.]+$/, '');
+  const id = 'custom_' + base.replace(/[^a-z0-9]/gi, '_') + '_' + (customFonts.length + 1);
+  const familyName = `LBFont_${id}`;
+  const ff = new FontFace(familyName, buf);
+  await ff.load();
+  document.fonts.add(ff);
+
+  const entry = {
+    id,
+    name: base.slice(0, 22),
+    css: `700 100px "${familyName}", sans-serif`,
+    sample: 'Atelier',
+    isCustom: true,
+  };
+  customFonts.push(entry);
+  textTraceCache.clear();
+  return entry;
+}
+
+/**
+ * Warps local polylines along a circular arc of total angle arcDeg (-180..+180).
+ * Positive arcDeg arches upward (rainbow / badge top); negative arches downward (badge bottom).
+ */
+export function warpSubpathsToArc(subpaths, width, arcDeg) {
+  if (!arcDeg || Math.abs(arcDeg) < 1 || width < 1) return subpaths;
+  const radTotal = (arcDeg * Math.PI) / 180;
+  const radius = width / Math.abs(radTotal);
+  const sign = Math.sign(radTotal); // +1 = arch up (center below), -1 = arch down (center above)
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const warped = subpaths.map(sp => ({
+    closed: sp.closed,
+    points: sp.points.map(p => {
+      const theta = (p.x / width) * radTotal;
+      const r = radius + sign * p.y;
+      const nx = r * Math.sin(theta);
+      const ny = sign * (r * Math.cos(theta) - radius);
+      if (nx < minX) minX = nx;
+      if (nx > maxX) maxX = nx;
+      if (ny < minY) minY = ny;
+      if (ny > maxY) maxY = ny;
+      return { x: nx, y: ny };
+    }),
+  }));
+
+  if (!isFinite(minX)) return subpaths;
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  return warped.map(sp => ({
+    closed: sp.closed,
+    points: sp.points.map(p => ({ x: p.x - cx, y: p.y - cy })),
+  }));
+}
+
+function simplifyDP(pts, eps) {
+  if (pts.length <= 3) return pts;
+  let maxD = 0, idx = 0;
+  const a = pts[0], b = pts[pts.length - 1];
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  for (let i = 1; i < pts.length - 1; i++) {
+    let d;
+    if (len2 < 1e-9) {
+      d = Math.hypot(pts[i].x - a.x, pts[i].y - a.y);
+    } else {
+      const t = Math.max(0, Math.min(1, ((pts[i].x - a.x) * dx + (pts[i].y - a.y) * dy) / len2));
+      d = Math.hypot(pts[i].x - (a.x + t * dx), pts[i].y - (a.y + t * dy));
+    }
+    if (d > maxD) { maxD = d; idx = i; }
+  }
+  if (maxD > eps) {
+    const left = simplifyDP(pts.slice(0, idx + 1), eps);
+    const right = simplifyDP(pts.slice(idx), eps);
+    return left.slice(0, -1).concat(right);
+  }
+  return [a, b];
+}
+
+/**
+ * Exact Marching Squares contour extractor on a binary alpha buffer -> closed vector polylines.
+ */
+function traceBinaryMaskContours(mask, w, h) {
+  const segs = [];
+  // Edge midpoints for each cell (x,y): top(0), right(1), bottom(2), left(3)
+  const edgePt = (x, y, e) => {
+    if (e === 0) return [x + 0.5, y];
+    if (e === 1) return [x + 1, y + 0.5];
+    if (e === 2) return [x + 0.5, y + 1];
+    return [x, y + 0.5];
+  };
+  const TABLE = [
+    [], [[3,2]], [[2,1]], [[3,1]],
+    [[1,0]], [[3,0],[1,2]], [[2,0]], [[3,0]],
+    [[0,3]], [[0,2]], [[0,1],[2,3]], [[0,1]],
+    [[1,3]], [[1,2]], [[2,3]], [],
+  ];
+
+  for (let y = 0; y < h - 1; y++) {
+    const r0 = y * w, r1 = (y + 1) * w;
+    for (let x = 0; x < w - 1; x++) {
+      const idx =
+        (mask[r0 + x] ? 8 : 0) |
+        (mask[r0 + x + 1] ? 4 : 0) |
+        (mask[r1 + x + 1] ? 2 : 0) |
+        (mask[r1 + x] ? 1 : 0);
+      const pairs = TABLE[idx];
+      for (const [e0, e1] of pairs) {
+        segs.push([edgePt(x, y, e0), edgePt(x, y, e1)]);
+      }
+    }
+  }
+
+  // Stitch tiny segments into closed contour loops via hashed endpoint map
+  const keyOf = (p) => `${Math.round(p[0] * 2)},${Math.round(p[1] * 2)}`;
+  const adj = new Map();
+  segs.forEach((s, i) => {
+    const k = keyOf(s[0]);
+    if (!adj.has(k)) adj.set(k, []);
+    adj.get(k).push(i);
+  });
+
+  const used = new Uint8Array(segs.length);
+  const loops = [];
+
+  for (let i = 0; i < segs.length; i++) {
+    if (used[i]) continue;
+    used[i] = 1;
+    const pts = [{ x: segs[i][0][0], y: segs[i][0][1] }, { x: segs[i][1][0], y: segs[i][1][1] }];
+    let curEnd = segs[i][1];
+
+    while (true) {
+      const cands = adj.get(keyOf(curEnd));
+      if (!cands) break;
+      let nextIdx = -1;
+      for (const ci of cands) {
+        if (!used[ci]) { nextIdx = ci; break; }
+      }
+      if (nextIdx < 0) break;
+      used[nextIdx] = 1;
+      curEnd = segs[nextIdx][1];
+      pts.push({ x: curEnd[0], y: curEnd[1] });
+      if (Math.hypot(curEnd[0] - pts[0].x, curEnd[1] - pts[0].y) < 0.6 && pts.length > 3) {
+        pts.pop();
+        break;
+      }
+    }
+    if (pts.length >= 6) loops.push(pts);
+  }
+  return loops;
+}
+
+/**
+ * Universal vector text builder supporting:
+ * - Hershey single-line font (works in Node.js + Browser)
+ * - Rich TrueType/OpenType/System/Custom .TTF/.OTF fonts (traced cleanly to closed vector outlines)
+ * - Letter spacing (mm) and Curved Arc Text (arcDeg)
+ */
+export function buildRichVectorText(text, {
+  fontId = 'hershey',
+  fontSize = 20,
+  letterSpacing = 1.2,
+  arcDeg = 0,
+} = {}) {
+  const safeText = String(text || 'Atelier');
+  const hMm = Math.max(3, Number(fontSize) || 20);
+  const spacingMm = Number(letterSpacing) || 0;
+  const arc = Number(arcDeg) || 0;
+
+  const fontMeta = getAllFonts().find(f => f.id === fontId) || EMBROIDERY_FONTS[0];
+
+  // Fallback to Hershey if requested OR running headless (Node.js verification)
+  if (fontMeta.isSingleLine || typeof document === 'undefined') {
+    const base = buildVectorText(safeText, hMm, Math.max(0.2, 1.2 + spacingMm * 0.4));
+    const subpaths = arc ? warpSubpathsToArc(base.subpaths, base.width, arc) : base.subpaths;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const sp of subpaths) {
+      for (const p of sp.points) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+    }
+    return {
+      subpaths,
+      width: isFinite(minX) ? Math.max(1, maxX - minX) : base.width,
+      height: isFinite(minY) ? Math.max(1, maxY - minY) : base.height,
+    };
+  }
+
+  const cacheKey = `${safeText}|${fontMeta.id}|${hMm.toFixed(1)}|${spacingMm.toFixed(2)}|${arc.toFixed(1)}`;
+  if (textTraceCache.has(cacheKey)) return textTraceCache.get(cacheKey);
+
+  // Render high-res glyph bitmap on offscreen canvas and extract clean closed contours
+  const pxPerMm = Math.max(2.5, Math.min(6.0, 96 / Math.max(8, hMm)));
+  const fontPx = Math.round(hMm * 1.25 * pxPerMm);
+  const cssFont = fontMeta.css.replace('100px', `${fontPx}px`);
+  const spacingPx = spacingMm * pxPerMm;
+
+  const measCanvas = document.createElement('canvas');
+  const mctx = measCanvas.getContext('2d');
+  mctx.font = cssFont;
+
+  const chars = Array.from(safeText);
+  let totalWpx = 0;
+  const charWidths = chars.map(ch => {
+    const w = mctx.measureText(ch).width;
+    totalWpx += w;
+    return w;
+  });
+  totalWpx += Math.max(0, chars.length - 1) * spacingPx;
+
+  const pad = Math.ceil(fontPx * 0.45);
+  const cw = Math.min(1800, Math.max(32, Math.ceil(totalWpx + pad * 2)));
+  const ch = Math.min(600, Math.max(32, Math.ceil(fontPx * 1.8 + pad)));
+  const scaleDown = Math.min(1, 1750 / Math.max(1, totalWpx + pad * 2));
+
+  const off = document.createElement('canvas');
+  off.width = cw;
+  off.height = ch;
+  const ctx = off.getContext('2d', { willReadFrequently: true });
+  ctx.clearRect(0, 0, cw, ch);
+  ctx.save();
+  ctx.scale(scaleDown, scaleDown);
+  ctx.font = cssFont;
+  ctx.fillStyle = '#ffffff';
+  ctx.textBaseline = 'middle';
+
+  let cursor = pad;
+  const baselineY = ch / (2 * scaleDown);
+  for (let i = 0; i < chars.length; i++) {
+    ctx.fillText(chars[i], cursor, baselineY);
+    cursor += charWidths[i] + spacingPx;
+  }
+  ctx.restore();
+
+  const img = ctx.getImageData(0, 0, cw, ch).data;
+  const mask = new Uint8Array(cw * ch);
+  for (let i = 0; i < mask.length; i++) {
+    mask[i] = img[i * 4 + 3] >= 120 ? 1 : 0;
+  }
+
+  const rawLoops = traceBinaryMaskContours(mask, cw, ch);
+  const mmPerPx = 1 / (pxPerMm * scaleDown);
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const simplified = [];
+  for (const loop of rawLoops) {
+    const ptsMm = loop.map(p => ({ x: p.x * mmPerPx, y: -p.y * mmPerPx }));
+    const simp = simplifyDP(ptsMm, Math.max(0.12, hMm * 0.008));
+    if (simp.length < 3) continue;
+    for (const p of simp) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    simplified.push({ closed: true, points: simp });
+  }
+
+  if (!simplified.length || !isFinite(minX)) {
+    const fb = buildVectorText(safeText, hMm);
+    return fb;
+  }
+
+  // Normalize centered at (0,0) and scale to exact target height hMm
+  const rawW = Math.max(1, maxX - minX);
+  const rawH = Math.max(1, maxY - minY);
+  const normScale = hMm / rawH;
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+
+  let subpaths = simplified.map(sp => ({
+    closed: true,
+    points: sp.points.map(p => ({ x: (p.x - cx) * normScale, y: (p.y - cy) * normScale })),
+  }));
+  let outW = rawW * normScale;
+  let outH = hMm;
+
+  if (arc) {
+    subpaths = warpSubpathsToArc(subpaths, outW, arc);
+    let aMinX = Infinity, aMaxX = -Infinity, aMinY = Infinity, aMaxY = -Infinity;
+    for (const sp of subpaths) {
+      for (const p of sp.points) {
+        if (p.x < aMinX) aMinX = p.x;
+        if (p.x > aMaxX) aMaxX = p.x;
+        if (p.y < aMinY) aMinY = p.y;
+        if (p.y > aMaxY) aMaxY = p.y;
+      }
+    }
+    if (isFinite(aMinX)) {
+      outW = Math.max(1, aMaxX - aMinX);
+      outH = Math.max(1, aMaxY - aMinY);
+    }
+  }
+
+  const result = { subpaths, width: outW, height: outH };
+  if (textTraceCache.size > 40) textTraceCache.clear();
+  textTraceCache.set(cacheKey, result);
+  return result;
+}

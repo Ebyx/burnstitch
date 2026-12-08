@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createInitialState, MATERIAL_PRESETS, store } from '../src/state.js';
 import { setLang, t, getMaterialDisplay } from '../src/i18n.js';
 import { ELNA_830L_HOOPS, generateEmbroideryPlan, encodeJEF, decodeJEF, encodeDST } from '../src/embroidery.js';
-import { buildVectorText } from '../src/font.js';
+import { buildVectorText, buildRichVectorText, getAllFonts } from '../src/font.js';
 import {
   getWorldPolylines,
   getObjectBounds,
@@ -313,7 +313,14 @@ const dstHeader = new TextDecoder().decode(dstBytes.slice(0, 64));
 assert.ok(dstHeader.startsWith('LA:ELNA_TEST'), 'DST header must start with LA:');
 assert.equal(dstBytes[dstBytes.length - 1], 0xF3, 'DST must end with 0xF3 EOF');
 
-console.log('17. Verificare fisiere HTML, CSS & Launcher...');
+console.log('17. Verificare Fonturi Broderie (galerie + curbare text pe arc)...');
+assert.ok(getAllFonts().length >= 5, 'Must provide >=5 built-in embroidery font styles');
+const flatTxt = buildRichVectorText('ATELIER', { fontId: 'hershey', fontSize: 20, letterSpacing: 1.5, arcDeg: 0 });
+const curvedTxt = buildRichVectorText('ATELIER', { fontId: 'hershey', fontSize: 20, letterSpacing: 1.5, arcDeg: 60 });
+assert.ok(curvedTxt.subpaths.length === flatTxt.subpaths.length, 'Arc warping must preserve all strokes');
+assert.ok(curvedTxt.height > flatTxt.height * 1.15, `Curved 60° arc text should be taller than flat (${curvedTxt.height} vs ${flatTxt.height})`);
+
+console.log('18. Verificare fisiere HTML, CSS & Launcher...');
 assert.ok(fs.existsSync(path.join(root, 'index.html')));
 assert.ok(fs.existsSync(path.join(root, 'styles.css')));
 assert.ok(fs.existsSync(path.join(root, 'server.js')));

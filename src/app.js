@@ -7,7 +7,7 @@ import {
   offsetPolyline,
   createPathObjectFromWorldSubpaths,
 } from './geometry.js';
-import { buildVectorText } from './font.js';
+import { buildVectorText, buildRichVectorText, getAllFonts, registerCustomFont } from './font.js';
 import { importSVG, importDXF, importGcode, importLightBurn, loadImageFile } from './importers.js';
 import { generateGcode, generateFrameGcode } from './cam.js';
 import { GrblController } from './grbl.js';
@@ -138,6 +138,34 @@ const cad = new CadCanvas($('cad-canvas'), {
     showToast(`Mutare cap laser -> X${wx.toFixed(1)} Y${yOut.toFixed(1)}`);
   },
   onTextRequested: (wx, wy) => {
+    if (store.state.appMode === 'embroidery') {
+      const content = ($('fs-text-input')?.value || '').trim() || 'Atelier';
+      const fontId = activeFontId || 'script';
+      const fontSize = Number($('fs-height')?.value) || 28;
+      const letterSpacing = Number($('fs-spacing')?.value) || 1.5;
+      const arcDeg = Number($('fs-arc')?.value) || 0;
+      const built = buildRichVectorText(content, { fontId, fontSize, letterSpacing, arcDeg });
+      store.addObject({
+        id: genId('text'),
+        type: 'text',
+        name: `Text: ${content.slice(0, 18)}`,
+        layerId: store.state.editor.activeLayerId,
+        text: content,
+        fontId,
+        fontSize,
+        letterSpacing,
+        arcDeg,
+        cx: wx,
+        cy: wy,
+        w: built.width,
+        h: built.height,
+        rotation: 0,
+        flipX: false,
+        flipY: false,
+      });
+      setTool('select');
+      return;
+    }
     const content = prompt(t('prompt_text'), store.state.editor.textContent || 'LASER');
     if (content === null || !content.trim()) return;
     store.state.editor.textContent = content;
@@ -149,7 +177,10 @@ const cad = new CadCanvas($('cad-canvas'), {
       name: `Text: ${content.slice(0, 18)}`,
       layerId: store.state.editor.activeLayerId,
       text: content,
+      fontId: 'hershey',
       fontSize: h,
+      letterSpacing: 1.2,
+      arcDeg: 0,
       cx: wx,
       cy: wy,
       w: built.width,
@@ -224,7 +255,9 @@ function applyUiLayout() {
     ? 'Treci la Mod Impartit (2 panouri suprapuse)'
     : 'Treci la Mod Compact Laptop (1 panou mare pe tab)';
 
-  if (uiLayout.compactMode) {
+  if (store.state.appMode === 'embroidery') {
+    activateEmbTab(activeEmbTab);
+  } else if (uiLayout.compactMode) {
     activateCompactTab(uiLayout.activeCompactTab);
   } else {
     $('panel-layers').classList.remove('compact-active');
@@ -368,6 +401,10 @@ function setTool(tool) {
   });
   $('prop-node-group').style.display = tool === 'node' ? 'flex' : 'none';
   $('canvas-hint').textContent = t(`hint_${tool}`) || '';
+  if (tool === 'text' && store.state.appMode === 'embroidery') {
+    if (!uiLayout.showRight) { uiLayout.showRight = true; applyUiLayout(); }
+    activateEmbTab('fonts');
+  }
   cad.render();
 }
 
@@ -551,12 +588,19 @@ function renderLayersPanel() {
   $('le-fill-opts').style.display = showFill ? 'block' : 'none';
   $('le-image-opts').style.display = showImage ? 'block' : 'none';
 
-  // Populate Embroidery Layer fields
+  // Populate Embroidery Layer fields + visual stitch cards
   if (!cur.emb) {
     cur.emb = { stitchType: 'running', stitchLength: 2.5, density: 0.42, satinWidth: 3.2, angle: 0, pullComp: 0.25, underlay: true };
   }
+  const curSt = cur.emb.stitchType || 'running';
   $('le-emb-type').disabled = isTool;
-  $('le-emb-type').value = cur.emb.stitchType || 'running';
+  $('le-emb-type').value = curSt;
+  document.querySelectorAll('#le-stitch-cards .st-card').forEach(c => {
+    c.classList.toggle('active', c.dataset.stype === curSt);
+  });
+  document.querySelectorAll('#fs-stitch-cards .st-card').forEach(c => {
+    c.classList.toggle('active', c.dataset.stype === curSt);
+  });
   $('le-emb-len').value = cur.emb.stitchLength ?? 2.5;
   $('le-emb-density').value = cur.emb.density ?? 0.42;
   $('le-emb-satinw').value = cur.emb.satinWidth ?? 3.2;
@@ -637,21 +681,140 @@ function bindLayerEditor() {
   bindEmbVal('le-emb-underlay', 'underlay', false, true);
 }
 
-// ---------- Laser <-> Embroidery Mode Switcher & Elna eXpressive 830L Panel ----------
+// ---------- Laser <-> Embroidery Mode Switcher, Font Studio & Elna eXpressive 830L ----------
+let activeEmbTab = 'cuts'; // 'cuts' | 'fonts' | 'elna'
+let activeFontId = 'script';
+
+function activateEmbTab(tab) {
+  activeEmbTab = tab;
+  document.querySelectorAll('.emb-ctab').forEach(b => b.classList.toggle('active', b.dataset.etab === tab));
+
+  const isTop = tab === 'cuts' || tab === 'fonts';
+  $('panel-layers').classList.toggle('emb-panel-active', isTop);
+  $('panel-laser').classList.toggle('emb-panel-active', !isTop);
+  $('panel-layers').classList.remove('panel-collapsed');
+  $('panel-laser').classList.remove('panel-collapsed');
+
+  if (isTop) {
+    document.querySelectorAll('#panel-layers .tab-pane').forEach(p => p.classList.remove('active'));
+    $(`rtab-${tab}`).classList.add('active');
+    if (tab === 'fonts') renderFontGallery();
+  } else {
+    document.querySelectorAll('#panel-laser .tab-pane').forEach(p => p.classList.remove('active'));
+    $('ltab-laser').classList.add('active');
+    updateEmbroideryStatsUI();
+  }
+}
+
+function renderFontGallery() {
+  const grid = $('fs-font-grid');
+  if (!grid) return;
+  const sampleTxt = ($('fs-text-input')?.value || 'Atelier').trim().slice(0, 14) || 'Atelier';
+  grid.innerHTML = '';
+  for (const f of getAllFonts()) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'font-card' + (f.id === activeFontId ? ' active' : '');
+    const previewCss = f.css.replace('100px', '20px');
+    card.innerHTML = `
+      <span class="fc-sample" style="font:${previewCss};">${sampleTxt}</span>
+      <span class="fc-name">${f.name}</span>
+    `;
+    card.addEventListener('click', () => {
+      activeFontId = f.id;
+      applyFontStudioToSelected();
+      renderFontGallery();
+    });
+    grid.appendChild(card);
+  }
+}
+
+function syncFontStudioFromSelection() {
+  const sel = store.getSelectedObjects();
+  if (sel.length === 1 && sel[0].type === 'text') {
+    const o = sel[0];
+    if ($('fs-text-input')) $('fs-text-input').value = o.text || '';
+    activeFontId = o.fontId || 'hershey';
+    const h = Math.round(o.fontSize || 24);
+    const sp = o.letterSpacing ?? 1.2;
+    const arc = Math.round(o.arcDeg || 0);
+    if ($('fs-height')) { $('fs-height').value = String(h); $('fs-height-val').textContent = `${h} mm`; }
+    if ($('fs-spacing')) { $('fs-spacing').value = String(sp); $('fs-spacing-val').textContent = `${Number(sp).toFixed(1)} mm`; }
+    if ($('fs-arc')) { $('fs-arc').value = String(arc); $('fs-arc-val').textContent = `${arc > 0 ? '+' : ''}${arc}°`; }
+    if (activeEmbTab === 'fonts') renderFontGallery();
+  }
+}
+
+function applyFontStudioToSelected() {
+  const sel = store.getSelectedObjects();
+  if (sel.length !== 1 || sel[0].type !== 'text') return;
+  const o = sel[0];
+  o.text = $('fs-text-input').value || ' ';
+  o.fontId = activeFontId;
+  o.fontSize = Math.max(4, Number($('fs-height').value) || 24);
+  o.letterSpacing = Number($('fs-spacing').value) || 0;
+  o.arcDeg = Number($('fs-arc').value) || 0;
+  const built = buildRichVectorText(o.text, {
+    fontId: o.fontId,
+    fontSize: o.fontSize,
+    letterSpacing: o.letterSpacing,
+    arcDeg: o.arcDeg,
+  });
+  o.w = built.width;
+  o.h = built.height;
+  updatePropertiesBar();
+  updateEmbroideryStatsUI();
+  cad.render();
+}
+
+function renderHoopCards() {
+  const grid = $('emb-hoop-cards');
+  const pill = $('btn-hoop-pill');
+  const activeId = store.state.embroidery.hoopId;
+  const activeHoop = ELNA_830L_HOOPS.find(h => h.id === activeId) || ELNA_830L_HOOPS[1];
+  if (pill) {
+    pill.textContent = `${getLang() === 'en' ? 'Hoop' : 'Gherghef'}: ${activeHoop.id} (${activeHoop.width}×${activeHoop.height})`;
+  }
+  if (!grid) return;
+  grid.innerHTML = '';
+  for (const h of ELNA_830L_HOOPS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'hoop-card' + (h.id === activeId ? ' active' : '');
+    btn.innerHTML = `<strong>${h.id}</strong><small>${h.width} × ${h.height} mm</small>`;
+    btn.addEventListener('click', () => {
+      store.state.embroidery.hoopId = h.id;
+      $('emb-hoop-select').value = h.id;
+      renderHoopCards();
+      updateEmbroideryStatsUI();
+      cad.fitBed();
+    });
+    grid.appendChild(btn);
+  }
+}
+
 function updateEmbroideryStatsUI() {
-  const el = $('emb-live-stats');
-  if (!el || store.state.appMode !== 'embroidery') return;
+  if (store.state.appMode !== 'embroidery') return;
   const plan = generateEmbroideryPlan(store.state);
   const s = plan.stats;
   const isEn = getLang() === 'en';
-  el.innerHTML = `
-    <div><span>${isEn ? 'Stitches' : 'Impunsaturi'}</span><strong>${s.stitchCount.toLocaleString()}</strong></div>
-    <div><span>${isEn ? 'Thread Colors' : 'Culori ata'}</span><strong>${s.colorCount}</strong></div>
-    <div><span>${isEn ? 'Size (mm)' : 'Dimensiune'}</span><strong class="${s.fitsHoop ? 'hoop-ok' : 'hoop-warn'}">${s.widthMm.toFixed(1)}×${s.heightMm.toFixed(1)} ${s.fitsHoop ? '✓' : '⚠'}</strong></div>
-    <div><span>${isEn ? 'Est. Time (700 SPM)' : 'Timp (700 SPM)'}</span><strong>${formatDuration(s.estimatedSec)}</strong></div>
-    <div><span>${isEn ? 'Est. Thread' : 'Ata estimata'}</span><strong>${s.threadLengthM.toFixed(1)} m</strong></div>
-    <div><span>${isEn ? 'Jumps' : 'Salturi'}</span><strong>${s.jumpCount}</strong></div>
-  `;
+  const el = $('emb-live-stats');
+  if (el) {
+    el.innerHTML = `
+      <div><span>${isEn ? 'Stitches' : 'Impunsaturi'}</span><strong>${s.stitchCount.toLocaleString()}</strong></div>
+      <div><span>${isEn ? 'Thread Colors' : 'Culori ata'}</span><strong>${s.colorCount}</strong></div>
+      <div><span>${isEn ? 'Size (mm)' : 'Dimensiune'}</span><strong class="${s.fitsHoop ? 'hoop-ok' : 'hoop-warn'}">${s.widthMm.toFixed(1)}×${s.heightMm.toFixed(1)} ${s.fitsHoop ? '✓' : '⚠'}</strong></div>
+      <div><span>${isEn ? 'Est. Time (700 SPM)' : 'Timp (700 SPM)'}</span><strong>${formatDuration(s.estimatedSec)}</strong></div>
+      <div><span>${isEn ? 'Est. Thread' : 'Ata estimata'}</span><strong>${s.threadLengthM.toFixed(1)} m</strong></div>
+      <div><span>${isEn ? 'Jumps' : 'Salturi'}</span><strong>${s.jumpCount}</strong></div>
+    `;
+  }
+  const bar = $('emb-bottom-summary');
+  if (bar) {
+    const mins = Math.max(1, Math.round(s.estimatedSec / 60));
+    bar.textContent = `${s.stitchCount.toLocaleString()} ${isEn ? 'stitches' : 'impunsaturi'} · ${s.colorCount} ${isEn ? 'colors' : 'culori'} · ~${mins} min · ${s.fitsHoop ? '✓' : '⚠'} ${plan.hoop.id}`;
+    bar.style.color = s.fitsHoop ? '#86efac' : '#fca5a5';
+  }
 }
 
 function setAppMode(mode, fit = true) {
@@ -659,26 +822,73 @@ function setAppMode(mode, fit = true) {
   store.state.appMode = mode;
   const isEmb = mode === 'embroidery';
 
+  document.body.classList.toggle('mode-embroidery', isEmb);
   $('btn-mode-laser').classList.toggle('active', !isEmb);
   $('btn-mode-emb').classList.toggle('active', isEmb);
-  $('btn-export-gcode').classList.toggle('hidden', isEmb);
-  $('btn-export-jef-top').classList.toggle('hidden', !isEmb);
 
   $('le-laser-box').classList.toggle('hidden', isEmb);
   $('le-emb-box').classList.toggle('hidden', !isEmb);
   $('laser-machine-box').style.display = isEmb ? 'none' : 'flex';
   $('emb-machine-box').classList.toggle('hidden', !isEmb);
 
-  // Update tab label ("Laser" -> "Elna 830L" in Embroidery mode)
-  const cLaser = document.querySelector('[data-ctab="laser"]');
-  const sLaser = document.querySelector('[data-ltab="laser"]');
-  if (cLaser) cLaser.textContent = isEmb ? 'Elna' : t('tab_laser');
-  if (sLaser) sLaser.textContent = isEmb ? 'Elna 830L' : t('tab_laser');
+  if (isEmb) {
+    if (store.state.editor.tool === 'jog') setTool('select');
+    activateEmbTab(activeEmbTab);
+    renderHoopCards();
+    renderFontGallery();
+  } else {
+    $('panel-layers').classList.remove('emb-panel-active');
+    $('panel-laser').classList.remove('emb-panel-active');
+    applyUiLayout();
+  }
 
+  renderPalette();
   renderLayersPanel();
   updateEmbroideryStatsUI();
   if (fit) cad.fitBed();
   else cad.render();
+}
+
+async function openInEmbroideryEditor() {
+  const plan = generateEmbroideryPlan(store.state);
+  if (!plan.stitches.length) {
+    showToast(getLang() === 'en' ? 'No active shapes to send to EmbroideryEditor.' : 'Nu exista forme active de trimis catre EmbroideryEditor.');
+    return;
+  }
+  const baseName = (store.state.projectName || 'broderie').replace(/[^a-z0-9_-]/gi, '_');
+  const jefBytes = encodeJEF(plan);
+
+  try {
+    const resp = await fetch('/api/open-embroidery-editor', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Filename': `${baseName}.jef`,
+      },
+      body: jefBytes,
+    });
+    if (!resp.ok) throw new Error('local server unavailable');
+    const data = await resp.json();
+    if (data.ok) {
+      showToast(
+        data.launchedVia === 'EmbroideryEditor'
+          ? 'Deschis direct in Elna EmbroideryEditor — trimite acum pe cablul USB!'
+          : `Fisier .JEF deschis (${data.path}) — trimite pe cablul USB!`,
+        4000
+      );
+      return;
+    }
+  } catch {
+    // Fallback when running on online GitHub Pages (no local Windows server)
+  }
+
+  downloadBinaryFile(jefBytes, `${baseName}.jef`);
+  showToast(
+    getLang() === 'en'
+      ? 'Downloaded .JEF! Run start.bat locally for 1-click auto-open in EmbroideryEditor.'
+      : 'Descarcat .JEF! Pentru deschidere automata cu 1 click in EmbroideryEditor, porneste aplicatia local cu start.bat.',
+    4800
+  );
 }
 
 function exportEmbroideryFile(format = 'jef') {
@@ -750,8 +960,106 @@ function bindEmbroideryControls() {
   $('btn-export-jef-top').addEventListener('click', () => exportEmbroideryFile('jef'));
   $('btn-emb-export-jef').addEventListener('click', () => exportEmbroideryFile('jef'));
   $('btn-emb-export-dst').addEventListener('click', () => exportEmbroideryFile('dst'));
+  $('btn-emb-open-editor').addEventListener('click', openInEmbroideryEditor);
   $('prev-export-dst').addEventListener('click', () => exportEmbroideryFile('dst'));
   $('btn-emb-sim').addEventListener('click', () => openEmbroideryPreview());
+
+  $('btn-hoop-pill').addEventListener('click', () => {
+    if (!uiLayout.showRight) { uiLayout.showRight = true; applyUiLayout(); }
+    activateEmbTab('elna');
+  });
+
+  // 3-Tab Embroidery Dock Navigation
+  document.querySelectorAll('.emb-ctab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!uiLayout.showRight) { uiLayout.showRight = true; applyUiLayout(); }
+      activateEmbTab(btn.dataset.etab);
+    });
+  });
+
+  // Visual Stitch Type Cards (both in Cuts tab & Fonts tab)
+  const setLayerStitchType = (stype) => {
+    const layer = store.state.layers[store.state.editor.activeLayerId];
+    if (!layer || layer.isTool) return;
+    if (!layer.emb) layer.emb = {};
+    layer.emb.stitchType = stype;
+    $('le-emb-type').value = stype;
+    renderLayersPanel();
+    updateEmbroideryStatsUI();
+    cad.render();
+  };
+  document.querySelectorAll('#le-stitch-cards .st-card, #fs-stitch-cards .st-card').forEach(card => {
+    card.addEventListener('click', () => setLayerStitchType(card.dataset.stype));
+  });
+
+  // Dedicated Embroidery Font Studio Controls
+  $('fs-text-input').addEventListener('input', () => {
+    renderFontGallery();
+    applyFontStudioToSelected();
+  });
+  $('fs-height').addEventListener('input', () => {
+    $('fs-height-val').textContent = `${$('fs-height').value} mm`;
+    applyFontStudioToSelected();
+  });
+  $('fs-spacing').addEventListener('input', () => {
+    $('fs-spacing-val').textContent = `${Number($('fs-spacing').value).toFixed(1)} mm`;
+    applyFontStudioToSelected();
+  });
+  $('fs-arc').addEventListener('input', () => {
+    const v = Number($('fs-arc').value);
+    $('fs-arc-val').textContent = `${v > 0 ? '+' : ''}${v}°`;
+    applyFontStudioToSelected();
+  });
+
+  $('btn-fs-add-text').addEventListener('click', () => {
+    const content = ($('fs-text-input').value || '').trim() || 'Atelier';
+    const fontSize = Number($('fs-height').value) || 28;
+    const letterSpacing = Number($('fs-spacing').value) || 1.5;
+    const arcDeg = Number($('fs-arc').value) || 0;
+    const built = buildRichVectorText(content, { fontId: activeFontId, fontSize, letterSpacing, arcDeg });
+    const lid = store.state.editor.activeLayerId === 'T1' ? 'C08' : store.state.editor.activeLayerId;
+    const layer = store.state.layers[lid];
+    if (layer && layer.emb && !layer.emb.stitchType) layer.emb.stitchType = 'satin';
+    store.addObject({
+      id: genId('text'),
+      type: 'text',
+      name: `Text: ${content.slice(0, 18)}`,
+      layerId: lid,
+      text: content,
+      fontId: activeFontId,
+      fontSize,
+      letterSpacing,
+      arcDeg,
+      cx: store.state.machine.bedWidth / 2,
+      cy: store.state.machine.bedHeight / 2,
+      w: built.width,
+      h: built.height,
+      rotation: 0,
+      flipX: false,
+      flipY: false,
+    });
+    cad.render();
+    showToast(`Text "${content}" adaugat in centrul gherghefului.`);
+  });
+
+  $('btn-fs-load-ttf').addEventListener('click', () => $('file-custom-font').click());
+  $('file-custom-font').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const entry = await registerCustomFont(file);
+      activeFontId = entry.id;
+      renderFontGallery();
+      applyFontStudioToSelected();
+      showToast(`Font "${entry.name}" incarcat si gata de brodat!`);
+    } catch (err) {
+      showToast(`Eroare incarcare font: ${err.message}`, 4000);
+    }
+  });
+
+  renderHoopCards();
+  renderFontGallery();
 
   $('btn-emb-center-hoop').addEventListener('click', () => {
     const targets = store.getSelectedObjects().length ? store.getSelectedObjects() : store.state.objects;
@@ -940,9 +1248,15 @@ function bindPropertiesBar() {
     const sel = store.getSelectedObjects();
     if (sel.length === 1 && sel[0].type === 'text') {
       sel[0].text = $('prop-text-val').value || ' ';
-      const built = buildVectorText(sel[0].text, sel[0].fontSize || 20);
+      const built = buildRichVectorText(sel[0].text, {
+        fontId: sel[0].fontId || 'hershey',
+        fontSize: sel[0].fontSize || 20,
+        letterSpacing: sel[0].letterSpacing ?? 1.2,
+        arcDeg: sel[0].arcDeg || 0,
+      });
       sel[0].w = built.width;
       sel[0].h = built.height;
+      syncFontStudioFromSelection();
       updatePropertiesBar();
       cad.render();
     }
@@ -952,9 +1266,15 @@ function bindPropertiesBar() {
     const sel = store.getSelectedObjects();
     if (sel.length === 1 && sel[0].type === 'text') {
       sel[0].fontSize = Math.max(3, Number($('prop-text-size').value) || 20);
-      const built = buildVectorText(sel[0].text, sel[0].fontSize);
+      const built = buildRichVectorText(sel[0].text, {
+        fontId: sel[0].fontId || 'hershey',
+        fontSize: sel[0].fontSize,
+        letterSpacing: sel[0].letterSpacing ?? 1.2,
+        arcDeg: sel[0].arcDeg || 0,
+      });
       sel[0].w = built.width;
       sel[0].h = built.height;
+      syncFontStudioFromSelection();
       updatePropertiesBar();
       cad.render();
     }
@@ -2297,6 +2617,7 @@ store.subscribe((state, event) => {
   renderPalette();
   renderLayersPanel();
   updatePropertiesBar();
+  syncFontStudioFromSelection();
   if (state.appMode === 'embroidery') updateEmbroideryStatsUI();
   if (event === 'tool') setTool(state.editor.tool);
   cad.render();

@@ -27,8 +27,8 @@
         <button id="btn-save" class="tb-btn icon-only" data-i18n-title="tb_save" title="Salveaza Proiect (.lburn)">💾</button>
         <span class="sep"></span>
         <button id="btn-import" class="tb-btn accent" data-i18n="tb_import" data-i18n-title="tb_import_title" title="Importa SVG, DXF, LightBurn (.lbrn2/.lbrn), G-code, Foto">📥 Import</button>
-        <button id="btn-export-gcode" class="tb-btn" data-i18n="tb_gcode" data-i18n-title="tb_gcode_title" title="Exporta fisier G-code (.nc)">⚡ G-code</button>
-        <button id="btn-export-jef-top" class="tb-btn emb-accent hidden" data-i18n="tb_export_jef" data-i18n-title="tb_export_jef_title" title="Exporta fisier .JEF (Elna 830L)">🧵 Export .JEF</button>
+        <button id="btn-export-gcode" class="tb-btn laser-only" data-i18n="tb_gcode" data-i18n-title="tb_gcode_title" title="Exporta fisier G-code (.nc)">⚡ G-code</button>
+        <button id="btn-export-jef-top" class="tb-btn emb-accent emb-only" data-i18n="tb_export_jef" data-i18n-title="tb_export_jef_title" title="Exporta fisier .JEF (Elna 830L)">🧵 Export .JEF</button>
         <button id="btn-preview" class="tb-btn primary" data-i18n="tb_sim" data-i18n-title="tb_sim_title" title="Previzualizare traseu & simulator">▶ Simulare</button>
       </div>
 
@@ -39,17 +39,18 @@
         <button id="btn-dup" class="tb-btn icon-only" title="Duplicate (Ctrl+D)">⧉</button>
         <button id="btn-flip-h" class="tb-btn icon-only" title="Flip Horizontal">⇄</button>
         <button id="btn-flip-v" class="tb-btn icon-only" title="Flip Vertical">⇅</button>
-        <button id="btn-center-bed" class="tb-btn icon-only" title="Center on Bed">⌖</button>
+        <button id="btn-center-bed" class="tb-btn icon-only" title="Center on Bed / Hoop">⌖</button>
         <button id="btn-offset" class="tb-btn icon-only" title="Offset Outline (mm)">◎</button>
         <button id="btn-array" class="tb-btn icon-only" title="Grid Array">⊞</button>
-        <button id="btn-printcut" class="tb-btn icon-only" title="Print & Cut / Tiling">✂</button>
+        <button id="btn-printcut" class="tb-btn icon-only laser-only" title="Print & Cut / Tiling">✂</button>
         <button id="btn-delete" class="tb-btn danger icon-only" title="Delete (Del)">🗑</button>
       </div>
 
       <div class="top-group right">
-        <button id="btn-fit-bed" class="tb-btn icon-only" title="Fit Bed (F)">⛶</button>
+        <button id="btn-fit-bed" class="tb-btn icon-only" title="Fit Bed / Hoop (F)">⛶</button>
         <button id="btn-fit-sel" class="tb-btn icon-only" title="Zoom to Selection">🔍</button>
-        <button id="btn-machine-settings" class="tb-btn" data-i18n="tb_machine" data-i18n-title="tb_machine_title" title="Setari masina & GRBL">⚙ Masina</button>
+        <button id="btn-machine-settings" class="tb-btn laser-only" data-i18n="tb_machine" data-i18n-title="tb_machine_title" title="Setari masina & GRBL">⚙ Masina</button>
+        <button id="btn-hoop-pill" class="tb-btn hoop-pill emb-only" title="Schimba Ghergheful Elna eXpressive 830L">Gherghef: SQ20b (200×200)</button>
         <button id="btn-lang-toggle" class="tb-btn lang-btn" title="Switch language (Romana / English)">🌐 RO</button>
         <span class="sep"></span>
         <!-- Panel Visibility Toggles -->
@@ -60,7 +61,7 @@
           <button id="btn-zen-mode" class="tb-btn icon-only" title="Focus Mode (F2)">⤢</button>
           <button id="btn-fullscreen" class="tb-btn icon-only" data-i18n-title="tb_fullscreen_title" title="Ecran complet (Fullscreen)">⛶</button>
         </div>
-        <div id="status-pill" class="status-pill disconnected" title="GRBL Connection Status">
+        <div id="status-pill" class="status-pill disconnected laser-only" title="GRBL Connection Status">
           <span class="dot"></span>
           <span id="status-text" data-i18n="tb_offline">Offline</span>
         </div>
@@ -129,7 +130,7 @@
         <button class="tool-btn" data-tool="text" title="Vector Text (T)">A<span data-i18n="tool_text">Text</span></button>
         <div class="rail-sep"></div>
         <button class="tool-btn" data-tool="measure" title="Measure Ruler (M)">📏<span data-i18n="tool_measure">Masoara</span></button>
-        <button class="tool-btn" data-tool="jog" title="Click-to-Move Laser Head">🎯<span data-i18n="tool_jog">Cap</span></button>
+        <button class="tool-btn laser-only" data-tool="jog" title="Click-to-Move Laser Head">🎯<span data-i18n="tool_jog">Cap</span></button>
         <button class="tool-btn" data-tool="pan" title="Pan View (H / Space)">✋<span data-i18n="tool_pan">Pan</span></button>
       </aside>
 
@@ -149,9 +150,10 @@
           <button id="btn-exit-zen" class="zen-restore-btn hidden" data-i18n="tb_zen_restore" title="Restore Panels (F2)">◨ Arata Panouri</button>
         </div>
 
-        <!-- LIGHTBURN-STYLE COLOR LAYER PALETTE + CURSOR COORDS -->
+        <!-- LIGHTBURN-STYLE COLOR LAYER PALETTE / THREAD SPOOLS + STATUS -->
         <div class="bottom-bar">
           <div class="palette-bar" id="palette-bar"></div>
+          <div id="emb-bottom-summary" class="emb-bottom-summary emb-only"></div>
           <div id="cursor-coords" class="coords-readout">X: 0.0  Y: 0.0 mm</div>
         </div>
       </main>
@@ -162,7 +164,7 @@
       <!-- RIGHT DOCKABLE PANELS -->
       <aside class="right-dock" id="right-dock">
         <div class="dock-toolbar">
-          <div class="compact-tabs" id="compact-tabs">
+          <div class="compact-tabs laser-only" id="compact-tabs">
             <button class="ctab-btn active" data-ctab="cuts" data-i18n="tab_cuts">Straturi</button>
             <button class="ctab-btn" data-ctab="materials" data-i18n="tab_mat">Mat.</button>
             <button class="ctab-btn" data-ctab="laser" data-i18n="tab_laser">Laser</button>
@@ -170,7 +172,13 @@
             <button class="ctab-btn" data-ctab="camera" data-i18n="tab_cam">Cam</button>
             <button class="ctab-btn" data-ctab="console" data-i18n="tab_log">Log</button>
           </div>
-          <button id="btn-dock-mode" class="mini-btn dock-mode-btn" title="Toggle Compact / Split Mode">⊞</button>
+          <!-- Clean 3-tab Embroidery Navigation (Matches Approved Mockup!) -->
+          <div class="compact-tabs emb-only" id="emb-tabs">
+            <button class="ctab-btn emb-ctab active" data-etab="cuts" data-i18n="emb_tab_stitches">🎨 Cusaturi</button>
+            <button class="ctab-btn emb-ctab" data-etab="fonts" data-i18n="emb_tab_fonts">🔤 Fonturi & Text</button>
+            <button class="ctab-btn emb-ctab" data-etab="elna" data-i18n="emb_tab_elna">🧵 Elna 830L</button>
+          </div>
+          <button id="btn-dock-mode" class="mini-btn dock-mode-btn laser-only" title="Toggle Compact / Split Mode">⊞</button>
           <button id="btn-hide-dock" class="mini-btn" title="Hide Panel (Tab)">✕</button>
         </div>
 
@@ -295,18 +303,23 @@
               </div>
               </div>
 
-              <!-- EMBROIDERY LAYER SETTINGS (Elna eXpressive 830L) -->
+              <!-- EMBROIDERY LAYER SETTINGS (Friendly Visual Cards + Sliders) -->
               <div id="le-emb-box" class="hidden">
-                <div class="le-grid">
-                  <label class="span-2"><span data-i18n="emb_stitch_type">Tip cusatura</span>
-                    <select id="le-emb-type">
-                      <option value="running" data-i18n="emb_st_running">Running (Cusatura simpla)</option>
-                      <option value="triple" data-i18n="emb_st_triple">Triple / Bean (Contur gros)</option>
-                      <option value="satin" data-i18n="emb_st_satin">Satin (Cordon / Zig-zag)</option>
-                      <option value="tatami" data-i18n="emb_st_tatami">Tatami Fill (Umplere densa)</option>
-                      <option value="applique" data-i18n="emb_st_applique">Appliqué (Plasare + Fixare + Satin)</option>
-                    </select>
-                  </label>
+                <div class="stitch-cards" id="le-stitch-cards">
+                  <button type="button" class="st-card" data-stype="running"><span>----</span><small>Running</small></button>
+                  <button type="button" class="st-card" data-stype="triple"><span>====</span><small>Triple</small></button>
+                  <button type="button" class="st-card" data-stype="satin"><span>∿∿∿</span><small>Satin</small></button>
+                  <button type="button" class="st-card" data-stype="tatami"><span>▦</span><small>Tatami</small></button>
+                  <button type="button" class="st-card" data-stype="applique"><span>⬚</span><small>Appliqué</small></button>
+                </div>
+                <select id="le-emb-type" hidden>
+                  <option value="running">Running</option>
+                  <option value="triple">Triple</option>
+                  <option value="satin">Satin</option>
+                  <option value="tatami">Tatami</option>
+                  <option value="applique">Appliqué</option>
+                </select>
+                <div class="le-grid" style="margin-top:6px;">
                   <label><span data-i18n="emb_stitch_len">Pas ac (mm)</span>
                     <input type="number" id="le-emb-len" min="0.8" max="7.0" step="0.2" />
                   </label>
@@ -322,8 +335,48 @@
                   <label><span data-i18n="emb_pull_comp">Pull Comp (mm)</span>
                     <input type="number" id="le-emb-pull" min="0" max="1.5" step="0.05" />
                   </label>
-                  <label class="chk-row" style="align-self:end;padding-bottom:4px;"><input type="checkbox" id="le-emb-underlay" /> <span data-i18n="emb_underlay">Underlay (Stabilizare)</span></label>
+                  <label class="chk-row" style="align-self:end;padding-bottom:4px;"><input type="checkbox" id="le-emb-underlay" /> <span data-i18n="emb_underlay">Underlay</span></label>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- DEDICATED EMBROIDERY FONTS & LETTERING STUDIO TAB -->
+          <div class="tab-pane" id="rtab-fonts">
+            <div class="font-studio">
+              <div class="fs-text-row">
+                <label class="fs-label"><span data-i18n="emb_font_text_lbl">Text de brodat</span></label>
+                <div class="fs-input-wrap">
+                  <input type="text" id="fs-text-input" value="Atelier" placeholder="Atelier..." />
+                  <button id="btn-fs-add-text" class="btn success" data-i18n="emb_add_text_btn">+ Adauga</button>
+                </div>
+              </div>
+
+              <div class="font-grid" id="fs-font-grid"></div>
+
+              <button id="btn-fs-load-ttf" class="btn full" data-i18n="emb_load_ttf">📂 Incarca font .TTF / .OTF</button>
+              <input type="file" id="file-custom-font" accept=".ttf,.otf,.woff,.woff2" hidden />
+
+              <div class="fs-sliders">
+                <div class="fs-slider-item">
+                  <div class="fs-slider-head"><span data-i18n="emb_font_height">Inaltime</span><strong id="fs-height-val">28 mm</strong></div>
+                  <input type="range" id="fs-height" min="6" max="120" step="1" value="28" />
+                </div>
+                <div class="fs-slider-item">
+                  <div class="fs-slider-head"><span data-i18n="emb_font_spacing">Spatiere litere</span><strong id="fs-spacing-val">1.5 mm</strong></div>
+                  <input type="range" id="fs-spacing" min="-2" max="15" step="0.5" value="1.5" />
+                </div>
+                <div class="fs-slider-item">
+                  <div class="fs-slider-head"><span data-i18n="emb_font_arc">Curbare pe arc</span><strong id="fs-arc-val">0°</strong></div>
+                  <input type="range" id="fs-arc" min="-180" max="180" step="5" value="0" />
+                </div>
+              </div>
+
+              <div class="stitch-cards" id="fs-stitch-cards">
+                <button type="button" class="st-card" data-stype="running"><span>----</span><small>Running</small></button>
+                <button type="button" class="st-card active" data-stype="satin"><span>∿∿∿</span><small>Satin</small></button>
+                <button type="button" class="st-card" data-stype="tatami"><span>▦</span><small>Tatami</small></button>
+                <button type="button" class="st-card" data-stype="applique"><span>⬚</span><small>Appliqué</small></button>
               </div>
             </div>
           </div>
@@ -438,26 +491,23 @@
             <div id="emb-machine-box" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
               <div class="emb-banner">
                 <strong>🧵 Elna eXpressive 830L</strong>
-                <small>Format nativ .JEF (USB) + .DST</small>
+                <small>.JEF / .DST</small>
               </div>
 
-              <div class="emb-hoop-row">
-                <label style="flex:1;display:flex;flex-direction:column;gap:3px;font-size:10px;color:var(--text-dim);">
-                  <span data-i18n="emb_hoop_lbl">Gherghef Elna eXpressive 830L:</span>
-                  <select id="emb-hoop-select"></select>
-                </label>
-              </div>
+              <div class="hoop-cards-grid" id="emb-hoop-cards"></div>
+              <select id="emb-hoop-select" hidden></select>
 
-              <div style="display:flex;gap:5px;align-items:center;">
-                <button id="btn-emb-center-hoop" class="btn full" data-i18n="emb_center_hoop">⌖ Centreaza in Gherghef</button>
-              </div>
+              <button id="btn-emb-center-hoop" class="btn full" data-i18n="emb_center_hoop">⌖ Centreaza in Gherghef</button>
 
               <div id="emb-live-stats" class="emb-stats-card"></div>
 
-              <div style="display:flex;flex-direction:column;gap:5px;">
+              <div style="display:flex;flex-direction:column;gap:6px;">
+                <button id="btn-emb-open-editor" class="btn success full" data-i18n="emb_open_editor" title="Salveaza .JEF si il deschide direct in EmbroideryEditor">📤 Deschide in EmbroideryEditor (Cablu USB)</button>
                 <button id="btn-emb-sim" class="btn primary full" data-i18n="emb_btn_sim">▶ Simulare Broderie</button>
-                <button id="btn-emb-export-jef" class="btn success full" data-i18n="emb_btn_jef">💾 Export .JEF (Elna 830L)</button>
-                <button id="btn-emb-export-dst" class="btn full" data-i18n="emb_btn_dst">💾 Export .DST (Universal)</button>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+                  <button id="btn-emb-export-jef" class="btn" data-i18n="emb_btn_jef">💾 Export .JEF</button>
+                  <button id="btn-emb-export-dst" class="btn" data-i18n="emb_btn_dst">💾 Export .DST</button>
+                </div>
               </div>
 
               <div class="emb-tip" data-i18n-html="emb_applique_tip">
