@@ -2,7 +2,7 @@
 // Analyzes live design + layer parameters, warns about undesirable outcomes, and offers 1-click ideal fixes.
 
 import { getCombinedBounds, getObjectBounds } from './geometry.js';
-import { ELNA_830L_HOOPS, generateEmbroideryPlan } from './embroidery.js';
+import { ELNA_830L_HOOPS, generateEmbroideryPlan, resolveObjectEmb } from './embroidery.js';
 import { getAllFonts } from './font.js';
 import { getLang } from './i18n.js';
 
@@ -17,6 +17,9 @@ export function computeIdealTextEmbroideryParams(heightMm, fontId = 'script') {
   if (h < 7 || fontId === 'hershey') {
     return {
       stitchType: 'running',
+      fillType: 'none',
+      strokeType: 'running',
+      strokeWidth: 1.2,
       stitchLength: Math.max(1.2, Math.min(2.2, Number((h * 0.22).toFixed(1)))),
       density: 0.45,
       satinWidth: 1.4,
@@ -25,21 +28,29 @@ export function computeIdealTextEmbroideryParams(heightMm, fontId = 'script') {
     };
   }
   if (h < 12) {
+    const sw = Number(Math.max(1.4, Math.min(2.2, h * 0.18)).toFixed(1));
     return {
       stitchType: 'satin',
+      fillType: 'none',
+      strokeType: 'satin',
+      strokeWidth: sw,
       stitchLength: 1.8,
       density: 0.48,
-      satinWidth: Number(Math.max(1.4, Math.min(2.2, h * 0.18)).toFixed(1)),
+      satinWidth: sw,
       underlay: false,
       pullComp: 0.15,
     };
   }
   if (h <= 38) {
+    const sw = Number(Math.max(2.2, Math.min(4.5, h * 0.14)).toFixed(1));
     return {
       stitchType: 'satin',
+      fillType: 'none',
+      strokeType: 'satin',
+      strokeWidth: sw,
       stitchLength: 2.4,
       density: 0.42,
-      satinWidth: Number(Math.max(2.2, Math.min(4.5, h * 0.14)).toFixed(1)),
+      satinWidth: sw,
       underlay: true,
       pullComp: 0.25,
     };
@@ -47,6 +58,9 @@ export function computeIdealTextEmbroideryParams(heightMm, fontId = 'script') {
   // Very large letters (> 38mm): Tatami fill prevents long snagging satin loops!
   return {
     stitchType: 'tatami',
+    fillType: 'tatami',
+    strokeType: 'none',
+    strokeWidth: 4.5,
     stitchLength: 3.5,
     density: 0.42,
     satinWidth: 4.5,
@@ -139,150 +153,155 @@ export function analyzeEmbroideryQuality(state) {
     });
   }
 
-  // 2. Check Text Sizing, Small Text Density & Romanian Diacritics
+  // Helper to apply a fix cleanly on the specific object (without altering unrelated objects on same layer!)
+  const patchObjEmb = (st, obj, layer, patch) => {
+    st.pushHistory();
+    const cur = resolveObjectEmb(obj, layer);
+    obj.emb = { ...cur, ...patch };
+    if (patch.strokeWidth !== undefined) obj.emb.satinWidth = patch.strokeWidth;
+    if (patch.satinWidth !== undefined && patch.strokeWidth === undefined) obj.emb.strokeWidth = patch.satinWidth;
+  };
+
+  // 2. Check Per-Object Text Sizing, Diacritics & Stitch Quality
   for (const obj of activeObjs) {
-    if (obj.type !== 'text') continue;
     const layer = layers[obj.layerId];
-    const emb = layer?.emb || {};
-    const fontMeta = allFonts.find(f => f.id === (obj.fontId || 'hershey'));
-
-    // Diacritics mismatch check
-    if (RO_DIACRITICS_RE.test(obj.text || '') && fontMeta && !fontMeta.diacritics && !fontMeta.isCustom) {
-      issues.push({
-        id: `ro-font-${obj.id}`,
-        severity: 'warn',
-        title: isEn ? `Font "${fontMeta.name}" lacks RO diacritics` : `Fontul „${fontMeta.name}” nu are diacritice RO`,
-        detail: isEn
-          ? 'Romanian letters (Ă Â Î Ș Ț) may render unevenly.'
-          : 'Literele Ă Â Î Ș Ț pot arata diferit fata de restul cuvantului.',
-        fixLabel: isEn ? 'Use RO Font' : 'Schimba pe Font RO',
-        applyFix: (st) => {
-          st.pushHistory();
-          obj.fontId = 'script';
-        },
-      });
-    }
-
-    // Micro-text check (< 7mm)
-    if (obj.h < 7 && emb.stitchType !== 'running') {
-      const ideal = computeIdealTextEmbroideryParams(obj.h, obj.fontId);
-      issues.push({
-        id: `micro-text-${obj.id}`,
-        severity: 'error',
-        title: isEn ? `Text "${obj.text}" is very small (${obj.h.toFixed(1)}mm)` : `Textul „${obj.text}” e foarte mic (${obj.h.toFixed(1)}mm)`,
-        detail: isEn
-          ? 'Under 7mm, Satin/Tatami causes thread knots & needle breaks. Use Running stitch or increase height ≥ 9mm.'
-          : 'Sub 7mm, Satin/Tatami face ghem de ata si poate rupe acul! Recomandat: cusatura Running (pas 1.5mm) fara Underlay.',
-        fixLabel: isEn ? 'Apply Ideal Params' : 'Aplica Parametri Ideali',
-        applyFix: (st) => {
-          st.pushHistory();
-          Object.assign(layer.emb, ideal);
-        },
-      });
-    } else if (obj.h >= 7 && obj.h < 12 && (emb.stitchType === 'satin' || emb.stitchType === 'tatami') && (emb.underlay !== false || (emb.density ?? 0.42) < 0.46 || (emb.satinWidth ?? 3.2) > 2.3)) {
-      const ideal = computeIdealTextEmbroideryParams(obj.h, obj.fontId);
-      issues.push({
-        id: `small-text-${obj.id}`,
-        severity: 'warn',
-        title: isEn ? `Small text (${obj.h.toFixed(0)}mm) needs lighter stitches` : `Text mic (${obj.h.toFixed(0)}mm) — risc de aglomerare ata`,
-        detail: isEn
-          ? `Recommended: Satin ${ideal.satinWidth}mm, spacing ${ideal.density}mm, step ${ideal.stitchLength}mm, Underlay OFF.`
-          : `Recomandat: Satin ${ideal.satinWidth}mm, densitate ${ideal.density}mm, pas ${ideal.stitchLength}mm, fara Underlay.`,
-        fixLabel: isEn ? 'Optimize Text' : 'Optimizeaza Textul',
-        applyFix: (st) => {
-          st.pushHistory();
-          Object.assign(layer.emb, ideal);
-        },
-      });
-    }
-  }
-
-  // 3. Per-Layer Stitch Parameter Checks
-  const usedLayerIds = new Set(activeObjs.map(o => o.layerId));
-  for (const lid of usedLayerIds) {
-    const layer = layers[lid];
     if (!layer || layer.isTool) continue;
-    const emb = layer.emb || {};
-    const stType = emb.stitchType || 'running';
+    const emb = resolveObjectEmb(obj, layer);
+    const label = obj.name || `${obj.layerId}`;
 
-    // Satin too wide (> 7.5mm) -> snagging risk!
-    if ((stType === 'satin' || stType === 'applique') && (emb.satinWidth || 3.2) > 7.5) {
+    if (obj.type === 'text') {
+      const fontMeta = allFonts.find(f => f.id === (obj.fontId || 'hershey'));
+
+      // Diacritics mismatch check
+      if (RO_DIACRITICS_RE.test(obj.text || '') && fontMeta && !fontMeta.diacritics && !fontMeta.isCustom) {
+        issues.push({
+          id: `ro-font-${obj.id}`,
+          severity: 'warn',
+          title: isEn ? `Font "${fontMeta.name}" lacks RO diacritics` : `Fontul „${fontMeta.name}” nu are diacritice RO`,
+          detail: isEn
+            ? 'Romanian letters (Ă Â Î Ș Ț) may render unevenly.'
+            : 'Literele Ă Â Î Ș Ț pot arata diferit fata de restul cuvantului.',
+          fixLabel: isEn ? 'Use RO Font' : 'Schimba pe Font RO',
+          applyFix: (st) => {
+            st.pushHistory();
+            obj.fontId = 'script';
+          },
+        });
+      }
+
+      // Micro-text check (< 7mm)
+      const isHeavyText = emb.fillType !== 'none' || emb.strokeType === 'satin' || emb.strokeType === 'triple';
+      if (obj.h < 7 && isHeavyText) {
+        const ideal = computeIdealTextEmbroideryParams(obj.h, obj.fontId);
+        issues.push({
+          id: `micro-text-${obj.id}`,
+          severity: 'error',
+          title: isEn ? `Text "${obj.text}" is very small (${obj.h.toFixed(1)}mm)` : `Textul „${obj.text}” e foarte mic (${obj.h.toFixed(1)}mm)`,
+          detail: isEn
+            ? 'Under 7mm, Satin/Tatami causes thread knots & needle breaks. Use Running stitch or increase height ≥ 9mm.'
+            : 'Sub 7mm, Satin/Tatami face ghem de ata si poate rupe acul! Recomandat: cusatura Running (pas 1.5mm) fara Underlay.',
+          fixLabel: isEn ? 'Apply Ideal Params' : 'Aplica Parametri Ideali',
+          applyFix: (st) => patchObjEmb(st, obj, layer, ideal),
+        });
+      } else if (obj.h >= 7 && obj.h < 12 && (emb.strokeType === 'satin' || emb.fillType === 'tatami') && (emb.underlay !== false || emb.density < 0.46 || emb.strokeWidth > 2.3)) {
+        const ideal = computeIdealTextEmbroideryParams(obj.h, obj.fontId);
+        issues.push({
+          id: `small-text-${obj.id}`,
+          severity: 'warn',
+          title: isEn ? `Small text (${obj.h.toFixed(0)}mm) needs lighter stitches` : `Text mic (${obj.h.toFixed(0)}mm) — risc de aglomerare ata`,
+          detail: isEn
+            ? `Recommended: Satin ${ideal.strokeWidth}mm, spacing ${ideal.density}mm, step ${ideal.stitchLength}mm, Underlay OFF.`
+            : `Recomandat: Satin ${ideal.strokeWidth}mm, densitate ${ideal.density}mm, pas ${ideal.stitchLength}mm, fara Underlay.`,
+          fixLabel: isEn ? 'Optimize Text' : 'Optimizeaza Textul',
+          applyFix: (st) => patchObjEmb(st, obj, layer, ideal),
+        });
+      }
+    }
+
+    // Object has neither fill nor stroke enabled!
+    if (emb.fillType === 'none' && emb.strokeType === 'none') {
       issues.push({
-        id: `satin-wide-${lid}`,
+        id: `empty-emb-${obj.id}`,
+        severity: 'tip',
+        title: isEn ? `"${label}" has no fill or stroke` : `„${label}” nu are nici interior, nici contur`,
+        detail: isEn ? 'This object will produce 0 stitches.' : 'Obiectul nu va genera impunsaturi la export.',
+        fixLabel: isEn ? 'Enable Running' : 'Activeaza Running',
+        applyFix: (st) => patchObjEmb(st, obj, layer, { strokeType: 'running', stitchType: 'running' }),
+      });
+    }
+
+    // Satin stroke too wide (> 7.5mm) -> snagging risk!
+    if ((emb.strokeType === 'satin' || emb.fillType === 'applique') && emb.strokeWidth > 7.5) {
+      issues.push({
+        id: `satin-wide-${obj.id}`,
         severity: 'warn',
-        title: isEn ? `${lid}: Satin width ${emb.satinWidth}mm is too wide` : `${lid}: Cordon Satin prea lat (${emb.satinWidth}mm)`,
+        title: isEn ? `${label}: Satin width ${emb.strokeWidth}mm is too wide` : `${label}: Cordon Satin prea lat (${emb.strokeWidth}mm)`,
         detail: isEn
           ? 'Satin stitches wider than 7mm snag easily on clothes. Limit to 5.5mm or use Tatami.'
           : 'Peste 7mm firele sunt prea lungi si se agata la purtare. Limiteaza la 5.5mm.',
         fixLabel: isEn ? 'Set 5.5mm' : 'Seteaza 5.5mm',
-        applyFix: (st) => { st.pushHistory(); layer.emb.satinWidth = 5.5; },
+        applyFix: (st) => patchObjEmb(st, obj, layer, { strokeWidth: 5.5, satinWidth: 5.5 }),
       });
     }
 
-    // Density too tight (< 0.32mm) -> needle breaks & fabric cutting!
-    if ((stType === 'satin' || stType === 'tatami' || stType === 'applique') && (emb.density ?? 0.42) < 0.32) {
+    const usesDensity = emb.fillType === 'tatami' || emb.fillType === 'applique' || emb.strokeType === 'satin';
+    if (usesDensity && emb.density < 0.32) {
       issues.push({
-        id: `dens-tight-${lid}`,
+        id: `dens-tight-${obj.id}`,
         severity: 'error',
-        title: isEn ? `${lid}: Density ${emb.density}mm is too dense` : `${lid}: Densitate prea mare (${emb.density}mm)`,
+        title: isEn ? `${label}: Density ${emb.density}mm is too dense` : `${label}: Densitate prea mare (${emb.density}mm)`,
         detail: isEn
           ? 'Risk of bulletproof stiffness, puckering, or needle breakage. Ideal: 0.40–0.45mm.'
           : 'Risc de rupere a acului, gaurire sau incretire a materialului! Ideal: 0.42mm.',
         fixLabel: isEn ? 'Set 0.42mm' : 'Seteaza 0.42mm',
-        applyFix: (st) => { st.pushHistory(); layer.emb.density = 0.42; },
+        applyFix: (st) => patchObjEmb(st, obj, layer, { density: 0.42 }),
       });
-    } else if ((stType === 'satin' || stType === 'tatami' || stType === 'applique') && (emb.density ?? 0.42) > 0.65) {
+    } else if (usesDensity && emb.density > 0.65) {
       issues.push({
-        id: `dens-loose-${lid}`,
+        id: `dens-loose-${obj.id}`,
         severity: 'tip',
-        title: isEn ? `${lid}: Sparse stitch spacing (${emb.density}mm)` : `${lid}: Densitate rara (${emb.density}mm)`,
+        title: isEn ? `${label}: Sparse stitch spacing (${emb.density}mm)` : `${label}: Densitate rara (${emb.density}mm)`,
         detail: isEn
           ? 'Fabric may show through between threads. Ideal full coverage: 0.42mm.'
           : 'Se va vedea materialul printre fire. Pentru acoperire plina foloseste 0.42mm.',
         fixLabel: isEn ? 'Set 0.42mm' : 'Seteaza 0.42mm',
-        applyFix: (st) => { st.pushHistory(); layer.emb.density = 0.42; },
+        applyFix: (st) => patchObjEmb(st, obj, layer, { density: 0.42 }),
       });
     }
 
-    // Stitch length extremes
-    if ((stType === 'running' || stType === 'triple') && (emb.stitchLength ?? 2.5) < 1.1) {
+    const usesStep = emb.strokeType === 'running' || emb.strokeType === 'triple';
+    if (usesStep && emb.stitchLength < 1.1) {
       issues.push({
-        id: `len-short-${lid}`,
+        id: `len-short-${obj.id}`,
         severity: 'warn',
-        title: isEn ? `${lid}: Stitch length ${emb.stitchLength}mm too short` : `${lid}: Pas ac prea mic (${emb.stitchLength}mm)`,
+        title: isEn ? `${label}: Stitch length ${emb.stitchLength}mm too short` : `${label}: Pas ac prea mic (${emb.stitchLength}mm)`,
         detail: isEn ? 'Can cause birdnesting under needle plate. Ideal: 2.2–2.8mm.' : 'Risc de incalcire a atei sub placa. Ideal: 2.4mm.',
         fixLabel: isEn ? 'Set 2.4mm' : 'Seteaza 2.4mm',
-        applyFix: (st) => { st.pushHistory(); layer.emb.stitchLength = 2.4; },
+        applyFix: (st) => patchObjEmb(st, obj, layer, { stitchLength: 2.4 }),
       });
-    } else if ((stType === 'running' || stType === 'triple') && (emb.stitchLength ?? 2.5) > 6.0) {
+    } else if (usesStep && emb.stitchLength > 6.0) {
       issues.push({
-        id: `len-long-${lid}`,
+        id: `len-long-${obj.id}`,
         severity: 'warn',
-        title: isEn ? `${lid}: Stitch length ${emb.stitchLength}mm too long` : `${lid}: Pas ac prea lung (${emb.stitchLength}mm)`,
+        title: isEn ? `${label}: Stitch length ${emb.stitchLength}mm too long` : `${label}: Pas ac prea lung (${emb.stitchLength}mm)`,
         detail: isEn ? 'Long loose loops snag easily. Ideal: 2.5–3.5mm.' : 'Firele lungi se agata usor. Ideal: 3.0mm.',
         fixLabel: isEn ? 'Set 3.0mm' : 'Seteaza 3.0mm',
-        applyFix: (st) => { st.pushHistory(); layer.emb.stitchLength = 3.0; },
+        applyFix: (st) => patchObjEmb(st, obj, layer, { stitchLength: 3.0 }),
       });
     }
 
-    // Large Tatami without Underlay or Pull Comp
-    if (stType === 'tatami' && (!emb.underlay || (emb.pullComp || 0) < 0.1)) {
-      const layerObjs = activeObjs.filter(o => o.layerId === lid);
-      const lb = getCombinedBounds(layerObjs);
-      if (lb && (lb.width > 22 || lb.height > 22)) {
+    if (emb.fillType === 'tatami' && (!emb.underlay || emb.pullComp < 0.1)) {
+      const ob = getObjectBounds(obj);
+      if (ob && (ob.width > 22 || ob.height > 22)) {
         issues.push({
-          id: `tatami-ul-${lid}`,
+          id: `tatami-ul-${obj.id}`,
           severity: 'tip',
-          title: isEn ? `${lid}: Large Tatami without stabilization` : `${lid}: Tatami mare fara Underlay / Pull Comp`,
+          title: isEn ? `${label}: Large Tatami without stabilization` : `${label}: Tatami mare fara Underlay / Pull Comp`,
           detail: isEn
             ? 'Enable Underlay + 0.25mm Pull Comp to prevent fabric puckering and gaps.'
             : 'Activeaza Underlay + Pull Comp 0.25mm ca sa nu se stranga materialul.',
           fixLabel: isEn ? 'Stabilize' : 'Activeaza',
-          applyFix: (st) => {
-            st.pushHistory();
-            layer.emb.underlay = true;
-            layer.emb.pullComp = 0.25;
-          },
+          applyFix: (st) => patchObjEmb(st, obj, layer, { underlay: true, pullComp: 0.25 }),
         });
       }
     }

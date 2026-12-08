@@ -249,7 +249,101 @@ function generateTatamiFillRuns(polylines, {
 }
 
 /**
+ * Resolves effective embroidery settings for a single object, merging its per-object
+ * override (`obj.emb`) over its layer's default (`layer.emb`), with full backward
+ * compatibility for legacy `stitchType` / `satinWidth` fields.
+ */
+export function resolveObjectEmb(obj, layer) {
+  const lEmb = layer?.emb || {};
+  const oEmb = obj?.emb || null;
+  const hasExplicitObjFillStroke = oEmb && (oEmb.fillType !== undefined || oEmb.strokeType !== undefined);
+  const hasExplicitLayerFillStroke = lEmb.fillType !== undefined || lEmb.strokeType !== undefined;
+
+  const deriveFromLegacy = (st) => {
+    if (st === 'tatami') return { fillType: 'tatami', strokeType: 'none' };
+    if (st === 'applique') return { fillType: 'applique', strokeType: 'satin' };
+    if (st === 'satin') return { fillType: 'none', strokeType: 'satin' };
+    if (st === 'triple') return { fillType: 'none', strokeType: 'triple' };
+    if (st === 'none') return { fillType: 'none', strokeType: 'none' };
+    return { fillType: 'none', strokeType: 'running' };
+  };
+
+  let fillType, strokeType;
+  if (hasExplicitObjFillStroke) {
+    const fallback = oEmb.stitchType
+      ? deriveFromLegacy(oEmb.stitchType)
+      : (hasExplicitLayerFillStroke
+        ? { fillType: lEmb.fillType || 'none', strokeType: lEmb.strokeType || 'none' }
+        : deriveFromLegacy(lEmb.stitchType || (layer?.mode === 'fill' || layer?.mode === 'fill+line' ? 'tatami' : 'running')));
+    fillType = oEmb.fillType !== undefined ? oEmb.fillType : fallback.fillType;
+    strokeType = oEmb.strokeType !== undefined ? oEmb.strokeType : fallback.strokeType;
+  } else if (oEmb && oEmb.stitchType) {
+    ({ fillType, strokeType } = deriveFromLegacy(oEmb.stitchType));
+  } else if (hasExplicitLayerFillStroke) {
+    // Respect legacy test/code mutation where layer.emb.stitchType was changed directly without updating fillType/strokeType
+    const expectedLegacy = lEmb.fillType === 'applique'
+      ? 'applique'
+      : (lEmb.fillType === 'tatami' && lEmb.strokeType === 'none'
+        ? 'tatami'
+        : (lEmb.fillType === 'none' ? (lEmb.strokeType || 'running') : null));
+    if (lEmb.stitchType && expectedLegacy && lEmb.stitchType !== expectedLegacy) {
+      ({ fillType, strokeType } = deriveFromLegacy(lEmb.stitchType));
+    } else {
+      fillType = lEmb.fillType || 'none';
+      strokeType = lEmb.strokeType || 'none';
+    }
+  } else {
+    const legacy = lEmb.stitchType || (layer?.mode === 'fill' || layer?.mode === 'fill+line' ? 'tatami' : 'running');
+    ({ fillType, strokeType } = deriveFromLegacy(legacy));
+  }
+
+  // Appliqué always finishes with a satin cover border (or user-picked stroke if non-none)
+  if (fillType === 'applique' && strokeType === 'none') strokeType = 'satin';
+
+  const strokeWidth = Number(
+    oEmb?.strokeWidth ?? oEmb?.satinWidth ?? lEmb.strokeWidth ?? lEmb.satinWidth ?? 2.8
+  ) || 2.8;
+  const strokeLayerId = (oEmb && oEmb.strokeLayerId !== undefined)
+    ? oEmb.strokeLayerId
+    : (lEmb.strokeLayerId || '');
+  const stitchLength = Number(oEmb?.stitchLength ?? lEmb.stitchLength ?? 2.5) || 2.5;
+  const density = Number(oEmb?.density ?? lEmb.density ?? 0.42) || 0.42;
+  const angle = Number(oEmb?.angle ?? lEmb.angle ?? 0) || 0;
+  const pullComp = Number(oEmb?.pullComp ?? lEmb.pullComp ?? 0.25);
+  const underlay = (oEmb && oEmb.underlay !== undefined) ? !!oEmb.underlay : (lEmb.underlay !== false);
+
+  const stitchType = fillType === 'applique'
+    ? 'applique'
+    : (fillType === 'tatami' ? 'tatami' : (strokeType !== 'none' ? strokeType : 'none'));
+
+  return {
+    fillType,
+    strokeType,
+    strokeWidth,
+    satinWidth: strokeWidth,
+    strokeLayerId,
+    stitchType,
+    stitchLength,
+    density,
+    angle,
+    pullComp: isNaN(pullComp) ? 0.25 : pullComp,
+    underlay,
+  };
+}
+
+export function formatEmbSummary(emb) {
+  if (!emb) return 'RUNNING';
+  if (emb.fillType === 'applique') return 'APPLIQUÉ';
+  const parts = [];
+  if (emb.fillType && emb.fillType !== 'none') parts.push(emb.fillType.toUpperCase());
+  if (emb.strokeType && emb.strokeType !== 'none') parts.push(emb.strokeType.toUpperCase());
+  return parts.length ? parts.join('+') : 'FARA';
+}
+
+/**
  * Generates the complete Embroidery Stitch Plan from the current workspace state.
+ * Supports per-object independent fill (Tatami / Appliqué) & stroke (Running / Triple / Satin)
+ * with configurable stroke width and optional contrasting border thread color!
  * All coordinates are automatically centered around (0,0) in mm (standard machine hoop center!).
  */
 export function generateEmbroideryPlan(state) {
@@ -274,16 +368,14 @@ export function generateEmbroideryPlan(state) {
   const cx = bounds.cx;
   const cy = bounds.cy;
 
-  const usedLayers = Object.values(layers)
-    .filter(l => !l.isTool && l.output && l.show)
-    .sort((a, b) => a.order - b.order);
-
   const stitches = []; // { x, y, type: 'stitch'|'jump'|'color', colorIdx, colorHex }
   const colors = [];   // { hex, jefCode, name }
   let curPos = { x: 0, y: 0 };
   let totalStitchDist = 0;
   let stitchCount = 0;
   let jumpCount = 0;
+  let lastColorKey = null;
+  let lastColorIdx = -1;
 
   const appendRun = (pts, colorIdx, colorHex) => {
     if (!pts || pts.length < 2) return;
@@ -321,80 +413,115 @@ export function generateEmbroideryPlan(state) {
     }
   };
 
-  const pushColorStop = (hex, label) => {
+  const ensureColorStop = (hex, label, forceNewStop = false) => {
+    const key = `${hex.toLowerCase()}`;
+    if (!forceNewStop && lastColorKey === key && lastColorIdx >= 0) {
+      return lastColorIdx;
+    }
     const colorIdx = colors.length;
     colors.push({ hex, jefCode: hexToJefColorCode(hex), name: label });
     if (colorIdx > 0) {
       stitches.push({ x: curPos.x, y: curPos.y, type: 'color', colorIdx, colorHex: hex });
     }
+    lastColorKey = key;
+    lastColorIdx = colorIdx;
     return colorIdx;
   };
+
+  const emitStrokeRuns = (worldPolys, emb, colorIdx, colorHex) => {
+    if (emb.strokeType === 'satin') {
+      for (const sp of worldPolys) {
+        appendRun(generateSatinBorderStitches(sp, {
+          widthMm: emb.strokeWidth,
+          densityMm: emb.density,
+          underlay: emb.underlay,
+        }), colorIdx, colorHex);
+      }
+    } else if (emb.strokeType === 'triple') {
+      for (const sp of worldPolys) {
+        appendRun(generateRunningStitches(sp, { stitchLength: emb.stitchLength, triple: true }), colorIdx, colorHex);
+      }
+    } else if (emb.strokeType === 'running') {
+      for (const sp of worldPolys) {
+        appendRun(generateRunningStitches(sp, { stitchLength: emb.stitchLength, triple: false }), colorIdx, colorHex);
+      }
+    }
+  };
+
+  // Build per-object stitch items ordered by layer order:
+  // Phase 0: Interior fills & Appliqué (so fills always sit cleanly underneath borders)
+  // Phase 1: Contrasting/top strokes (strokes that use a different color than fill, or stand-alone strokes)
+  const usedLayers = Object.values(layers)
+    .filter(l => !l.isTool && l.output && l.show)
+    .sort((a, b) => a.order - b.order);
+
+  const deferredBorders = []; // { strokeLayer, worldPolys, emb }
 
   for (const layer of usedLayers) {
     const layerObjs = activeObjects.filter(o => o.layerId === layer.id);
     if (!layerObjs.length) continue;
 
-    let worldPolys = [];
-    for (const o of layerObjs) worldPolys.push(...getWorldPolylines(o));
-    worldPolys = optimizePathOrder(worldPolys, { cutInnerFirst: false, optimizeTravel: true });
+    for (const o of layerObjs) {
+      const worldPolys = optimizePathOrder(getWorldPolylines(o), { cutInnerFirst: false, optimizeTravel: true });
+      if (!worldPolys.length) continue;
+      const emb = resolveObjectEmb(o, layer);
+      const strokeLayer = (emb.strokeLayerId && layers[emb.strokeLayerId] && !layers[emb.strokeLayerId].isTool)
+        ? layers[emb.strokeLayerId]
+        : layer;
 
-    const emb = layer.emb || {};
-    const stType = emb.stitchType || (layer.mode === 'fill' || layer.mode === 'fill+line' ? 'tatami' : 'running');
-    const sLen = emb.stitchLength ?? 2.5;
-    const density = emb.density ?? 0.42;
-    const satinW = emb.satinWidth ?? 3.2;
-    const angle = emb.angle ?? 0;
-    const pullComp = emb.pullComp ?? 0.25;
-    const underlay = emb.underlay !== false;
+      if (emb.fillType === 'applique') {
+        // 3-Step Appliqué Workflow (forces distinct color stops so Elna 830L pauses for fabric placement & trimming)
+        const c1 = ensureColorStop('#38bdf8', `${layer.id} Placement`, true);
+        for (const sp of worldPolys) {
+          appendRun(generateRunningStitches(sp, { stitchLength: 3.0, lock: true }), c1, '#38bdf8');
+        }
+        const c2 = ensureColorStop('#f97316', `${layer.id} Tack-Down`, true);
+        for (const sp of worldPolys) {
+          appendRun(generateRunningStitches(sp, { stitchLength: 2.2, lock: true }), c2, '#f97316');
+        }
+        const c3 = ensureColorStop(strokeLayer.color, `${strokeLayer.id} Appliqué Cover`, true);
+        emitStrokeRuns(worldPolys, emb, c3, strokeLayer.color);
+        continue;
+      }
 
-    if (stType === 'applique') {
-      // 3-Step Appliqué Workflow:
-      // Step 1: Placement Running Stitch -> Stop for placing laser-cut fabric/leather
-      const c1 = pushColorStop('#38bdf8', `${layer.id} Placement`);
-      for (const sp of worldPolys) {
-        appendRun(generateRunningStitches(sp, { stitchLength: 3.0, lock: true }), c1, '#38bdf8');
-      }
-      // Step 2: Tack-Down Running Stitch -> Stop to trim/check
-      const c2 = pushColorStop('#f97316', `${layer.id} Tack-Down`);
-      for (const sp of worldPolys) {
-        appendRun(generateRunningStitches(sp, { stitchLength: 2.2, lock: true }), c2, '#f97316');
-      }
-      // Step 3: Dense Satin Cover Border
-      const c3 = pushColorStop(layer.color, `${layer.id} Satin Cover`);
-      for (const sp of worldPolys) {
-        appendRun(generateSatinBorderStitches(sp, { widthMm: satinW, densityMm: density, underlay }), c3, layer.color);
-      }
-    } else {
-      const cIdx = pushColorStop(layer.color, layer.name);
-
-      if (stType === 'tatami') {
+      // 1. Interior Fill (Tatami)
+      if (emb.fillType === 'tatami') {
+        const cIdx = ensureColorStop(layer.color, layer.name);
         const runs = generateTatamiFillRuns(worldPolys, {
-          densityMm: density,
-          stitchLength: Math.max(2.5, sLen + 1.2),
-          angleDeg: angle,
-          pullCompMm: pullComp,
-          underlay,
+          densityMm: emb.density,
+          stitchLength: Math.max(2.5, emb.stitchLength + 1.2),
+          angleDeg: emb.angle,
+          pullCompMm: emb.pullComp,
+          underlay: emb.underlay,
         });
         for (const r of runs) appendRun(r, cIdx, layer.color);
-        // Also stitch any open strokes (e.g. text) as running stitches
-        for (const sp of worldPolys) {
-          if (!sp.closed) appendRun(generateRunningStitches(sp, { stitchLength: sLen }), cIdx, layer.color);
+        // Open polylines (e.g. single-line Hershey font) can't Tatami-fill; stitch as running if no stroke set
+        if (emb.strokeType === 'none') {
+          for (const sp of worldPolys) {
+            if (!sp.closed) appendRun(generateRunningStitches(sp, { stitchLength: emb.stitchLength }), cIdx, layer.color);
+          }
         }
-      } else if (stType === 'satin') {
-        for (const sp of worldPolys) {
-          appendRun(generateSatinBorderStitches(sp, { widthMm: satinW, densityMm: density, underlay }), cIdx, layer.color);
-        }
-      } else if (stType === 'triple') {
-        for (const sp of worldPolys) {
-          appendRun(generateRunningStitches(sp, { stitchLength: sLen, triple: true }), cIdx, layer.color);
-        }
-      } else {
-        // Default: Running Stitch
-        for (const sp of worldPolys) {
-          appendRun(generateRunningStitches(sp, { stitchLength: sLen, triple: false }), cIdx, layer.color);
+      }
+
+      // 2. Contour / Stroke (Running, Triple, or Satin)
+      if (emb.strokeType !== 'none') {
+        if (strokeLayer.id === layer.id) {
+          // Same thread color -> stitch border right after its fill with zero extra color change!
+          const cIdx = ensureColorStop(layer.color, layer.name);
+          emitStrokeRuns(worldPolys, emb, cIdx, layer.color);
+        } else {
+          // Contrasting border color -> defer until after fills so border sits cleanly on top
+          deferredBorders.push({ strokeLayer, worldPolys, emb });
         }
       }
     }
+  }
+
+  // Group deferred contrasting borders by stroke layer order to minimize color stops
+  deferredBorders.sort((a, b) => a.strokeLayer.order - b.strokeLayer.order);
+  for (const item of deferredBorders) {
+    const cIdx = ensureColorStop(item.strokeLayer.color, `${item.strokeLayer.name} (Contur)`);
+    emitStrokeRuns(item.worldPolys, item.emb, cIdx, item.strokeLayer.color);
   }
 
   // Compute exact centered stitch bounds

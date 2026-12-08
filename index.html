@@ -302,15 +302,37 @@
               </div>
               </div>
 
-              <!-- EMBROIDERY LAYER SETTINGS (Friendly Visual Cards + Sliders) -->
+              <!-- EMBROIDERY SETTINGS (Per-Object Independent Fill + Stroke + Width) -->
               <div id="le-emb-box" class="hidden">
-                <div class="stitch-cards" id="le-stitch-cards">
-                  <button type="button" class="st-card" data-stype="running"><span>----</span><small>Running</small></button>
-                  <button type="button" class="st-card" data-stype="triple"><span>====</span><small>Triple</small></button>
-                  <button type="button" class="st-card" data-stype="satin"><span>∿∿∿</span><small>Satin</small></button>
-                  <button type="button" class="st-card" data-stype="tatami"><span>▦</span><small>Tatami</small></button>
-                  <button type="button" class="st-card" data-stype="applique"><span>⬚</span><small>Appliqué</small></button>
+                <div class="emb-scope-bar" id="le-emb-scope">
+                  <span id="le-emb-scope-text">🎨 Implicit strat</span>
+                  <button type="button" id="btn-emb-apply-layer" class="mini-btn hidden" title="Copiaza setarile pe toate obiectele din acest strat">Aplica pe strat</button>
                 </div>
+
+                <div class="emb-section-title">Interior (Umplere)</div>
+                <div class="stitch-cards compact" id="le-fill-cards">
+                  <button type="button" class="st-card" data-ftype="none"><span>∅</span><small>Fara</small></button>
+                  <button type="button" class="st-card" data-ftype="tatami"><span>▦</span><small>Tatami</small></button>
+                  <button type="button" class="st-card" data-ftype="applique"><span>⬚</span><small>Appliqué</small></button>
+                </div>
+
+                <div class="emb-section-title">Contur (Stroke) &amp; Grosime</div>
+                <div class="stitch-cards compact" id="le-stroke-cards">
+                  <button type="button" class="st-card" data-sktype="none"><span>∅</span><small>Fara</small></button>
+                  <button type="button" class="st-card" data-sktype="running"><span>----</span><small>Running</small></button>
+                  <button type="button" class="st-card" data-sktype="triple"><span>====</span><small>Triple</small></button>
+                  <button type="button" class="st-card" data-sktype="satin"><span>∿∿∿</span><small>Satin</small></button>
+                </div>
+
+                <div class="le-grid" style="margin-top:6px;">
+                  <label><span>Grosime contur (mm)</span>
+                    <input type="number" id="le-emb-satinw" min="0.4" max="10.0" step="0.2" />
+                  </label>
+                  <label><span>Culoare contur (ata)</span>
+                    <select id="le-emb-stroke-color"></select>
+                  </label>
+                </div>
+
                 <select id="le-emb-type" hidden>
                   <option value="running">Running</option>
                   <option value="triple">Triple</option>
@@ -318,23 +340,22 @@
                   <option value="tatami">Tatami</option>
                   <option value="applique">Appliqué</option>
                 </select>
-                <div class="le-grid" style="margin-top:6px;">
+
+                <div class="emb-section-title">Parametri Cusatura</div>
+                <div class="le-grid">
                   <label><span data-i18n="emb_stitch_len">Pas ac (mm)</span>
                     <input type="number" id="le-emb-len" min="0.8" max="7.0" step="0.2" />
                   </label>
                   <label><span data-i18n="emb_density">Densitate (mm)</span>
                     <input type="number" id="le-emb-density" min="0.25" max="2.0" step="0.05" />
                   </label>
-                  <label><span data-i18n="emb_satin_w">Latime Satin (mm)</span>
-                    <input type="number" id="le-emb-satinw" min="1.2" max="10.0" step="0.2" />
-                  </label>
-                  <label><span data-i18n="emb_angle">Unghi cusatura (°)</span>
+                  <label><span data-i18n="emb_angle">Unghi Tatami (°)</span>
                     <input type="number" id="le-emb-angle" min="0" max="180" step="15" />
                   </label>
                   <label><span data-i18n="emb_pull_comp">Pull Comp (mm)</span>
                     <input type="number" id="le-emb-pull" min="0" max="1.5" step="0.05" />
                   </label>
-                  <label class="chk-row" style="align-self:end;padding-bottom:4px;"><input type="checkbox" id="le-emb-underlay" /> <span data-i18n="emb_underlay">Underlay</span></label>
+                  <label class="chk-row" style="grid-column:span 2;padding-top:2px;"><input type="checkbox" id="le-emb-underlay" /> <span data-i18n="emb_underlay">Underlay (cusatura de stabilizare)</span></label>
                 </div>
               </div>
             </div>

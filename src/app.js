@@ -16,7 +16,7 @@ import { PreviewSimulator, parseGcodeToSegments } from './preview.js';
 import { buildPatternTiles, makeRegistrationMark, computePrintCutAlignment } from './printcut.js';
 import { CameraManager } from './camera.js';
 import { getLang, setLang, t, getLayerDisplayName, getMaterialDisplay } from './i18n.js';
-import { ELNA_830L_HOOPS, generateEmbroideryPlan, encodeJEF, encodeDST, decodeJEF } from './embroidery.js';
+import { ELNA_830L_HOOPS, generateEmbroideryPlan, encodeJEF, encodeDST, decodeJEF, resolveObjectEmb, formatEmbSummary } from './embroidery.js';
 import { runQualityAdvisor, computeIdealTextEmbroideryParams } from './advisor.js';
 
 const $ = (id) => document.getElementById(id);
@@ -527,10 +527,25 @@ function renderLayersPanel() {
     if (layer.id === activeId) tr.classList.add('selected');
 
     const isEmb = store.state.appMode === 'embroidery';
-    const emb = layer.emb || {};
-    const modeLabel = layer.isTool ? 'Tool' : (isEmb ? (emb.stitchType || 'running').toUpperCase() : layer.mode.toUpperCase());
-    const col3 = layer.isTool ? '—' : (isEmb ? `${emb.stitchLength ?? 2.5}mm` : layer.speed);
-    const col4 = layer.isTool ? '—' : (isEmb ? `${emb.density ?? 0.42}` : `${layer.maxPower}%`);
+    let modeLabel;
+    if (layer.isTool) {
+      modeLabel = 'Tool';
+    } else if (isEmb) {
+      const layerObjs = store.state.objects.filter(o => o.layerId === layer.id && o.type !== 'image');
+      if (layerObjs.length > 1) {
+        const summaries = new Set(layerObjs.map(o => formatEmbSummary(resolveObjectEmb(o, layer))));
+        modeLabel = summaries.size > 1 ? `MIXT (${layerObjs.length})` : [...summaries][0];
+      } else if (layerObjs.length === 1) {
+        modeLabel = formatEmbSummary(resolveObjectEmb(layerObjs[0], layer));
+      } else {
+        modeLabel = formatEmbSummary(resolveObjectEmb(null, layer));
+      }
+    } else {
+      modeLabel = layer.mode.toUpperCase();
+    }
+    const emb = resolveObjectEmb(null, layer);
+    const col3 = layer.isTool ? '—' : (isEmb ? `${emb.stitchLength}mm` : layer.speed);
+    const col4 = layer.isTool ? '—' : (isEmb ? `${emb.density}` : `${layer.maxPower}%`);
     tr.innerHTML = `
       <td><span class="swatch-dot" style="background:${layer.color}"></span>${layer.id}</td>
       <td>${modeLabel}</td>
@@ -601,25 +616,97 @@ function renderLayersPanel() {
   $('le-fill-opts').style.display = showFill ? 'block' : 'none';
   $('le-image-opts').style.display = showImage ? 'block' : 'none';
 
-  // Populate Embroidery Layer fields + visual stitch cards
-  if (!cur.emb) {
-    cur.emb = { stitchType: 'running', stitchLength: 2.5, density: 0.42, satinWidth: 3.2, angle: 0, pullComp: 0.25, underlay: true };
+  // Populate Embroidery Controls: Per-Object when 1+ objects are selected, else active Layer default!
+  const selEmbObjs = store.getSelectedObjects().filter(o => o.type !== 'image' && !store.state.layers[o.layerId]?.isTool);
+  const targetObj = selEmbObjs.length >= 1 ? selEmbObjs[0] : null;
+  const targetLayer = targetObj ? (store.state.layers[targetObj.layerId] || cur) : cur;
+  const effEmb = resolveObjectEmb(targetObj, targetLayer);
+
+  const scopeBar = $('le-emb-scope');
+  const scopeText = $('le-emb-scope-text');
+  const btnApplyLayer = $('btn-emb-apply-layer');
+  if (scopeBar && scopeText) {
+    const isEn = getLang() === 'en';
+    if (selEmbObjs.length === 1) {
+      scopeBar.classList.add('obj-mode');
+      scopeText.textContent = isEn
+        ? `🎯 Selected: ${targetObj.name || targetObj.type}`
+        : `🎯 Obiect: ${targetObj.name || targetObj.type}`;
+      btnApplyLayer?.classList.remove('hidden');
+    } else if (selEmbObjs.length > 1) {
+      scopeBar.classList.add('obj-mode');
+      scopeText.textContent = isEn
+        ? `🎯 ${selEmbObjs.length} selected objects`
+        : `🎯 ${selEmbObjs.length} obiecte selectate`;
+      btnApplyLayer?.classList.remove('hidden');
+    } else {
+      scopeBar.classList.remove('obj-mode');
+      scopeText.textContent = isEn
+        ? `🎨 Layer default: ${getLayerDisplayName(cur)}`
+        : `🎨 Implicit strat: ${getLayerDisplayName(cur)}`;
+      btnApplyLayer?.classList.add('hidden');
+    }
   }
-  const curSt = cur.emb.stitchType || 'running';
-  $('le-emb-type').disabled = isTool;
-  $('le-emb-type').value = curSt;
-  document.querySelectorAll('#le-stitch-cards .st-card').forEach(c => {
-    c.classList.toggle('active', c.dataset.stype === curSt);
+
+  $('le-emb-type').disabled = isTool && !targetObj;
+  $('le-emb-type').value = effEmb.stitchType === 'none' ? 'running' : effEmb.stitchType;
+  document.querySelectorAll('#le-fill-cards .st-card').forEach(c => {
+    c.classList.toggle('active', c.dataset.ftype === effEmb.fillType);
+  });
+  document.querySelectorAll('#le-stroke-cards .st-card').forEach(c => {
+    c.classList.toggle('active', c.dataset.sktype === effEmb.strokeType);
   });
   document.querySelectorAll('#fs-stitch-cards .st-card').forEach(c => {
-    c.classList.toggle('active', c.dataset.stype === curSt);
+    c.classList.toggle('active', c.dataset.stype === effEmb.stitchType);
   });
-  $('le-emb-len').value = cur.emb.stitchLength ?? 2.5;
-  $('le-emb-density').value = cur.emb.density ?? 0.42;
-  $('le-emb-satinw').value = cur.emb.satinWidth ?? 3.2;
-  $('le-emb-angle').value = cur.emb.angle ?? 0;
-  $('le-emb-pull').value = cur.emb.pullComp ?? 0.25;
-  $('le-emb-underlay').checked = cur.emb.underlay !== false;
+  $('le-emb-len').value = effEmb.stitchLength;
+  $('le-emb-density').value = effEmb.density;
+  $('le-emb-satinw').value = effEmb.strokeWidth;
+  $('le-emb-angle').value = effEmb.angle;
+  $('le-emb-pull').value = effEmb.pullComp;
+  $('le-emb-underlay').checked = effEmb.underlay;
+  if ($('le-emb-stroke-color')) {
+    $('le-emb-stroke-color').value = effEmb.strokeLayerId || '';
+  }
+}
+
+/**
+ * Applies an embroidery parameter patch ONLY to the currently selected object(s)
+ * (without modifying unselected shapes on the same layer!), or to the active layer default
+ * when nothing is selected.
+ */
+function applyEmbPatchToTargets(patch, { pushUndo = false } = {}) {
+  const selObjs = store.getSelectedObjects().filter(o => o.type !== 'image' && !store.state.layers[o.layerId]?.isTool);
+  if (pushUndo) store.pushHistory();
+
+  const applyPatch = (base, p) => {
+    const next = { ...base, ...p };
+    if (p.strokeWidth !== undefined) next.satinWidth = p.strokeWidth;
+    if (p.satinWidth !== undefined && p.strokeWidth === undefined) next.strokeWidth = p.satinWidth;
+    if (next.fillType === 'applique' && next.strokeType === 'none') next.strokeType = 'satin';
+    next.stitchType = next.fillType === 'applique'
+      ? 'applique'
+      : (next.fillType === 'tatami' ? 'tatami' : (next.strokeType !== 'none' ? next.strokeType : 'none'));
+    return next;
+  };
+
+  if (selObjs.length > 0) {
+    for (const o of selObjs) {
+      const layer = store.state.layers[o.layerId];
+      const cur = resolveObjectEmb(o, layer);
+      o.emb = applyPatch(cur, patch);
+    }
+  } else {
+    const layer = store.state.layers[store.state.editor.activeLayerId];
+    if (!layer || layer.isTool) return;
+    const cur = resolveObjectEmb(null, layer);
+    layer.emb = applyPatch(cur, patch);
+  }
+
+  renderLayersPanel();
+  updateEmbroideryStatsUI();
+  renderQualityAdvisor();
+  cad.render();
 }
 
 function bindLayerEditor() {
@@ -671,27 +758,59 @@ function bindLayerEditor() {
     handleDeleteLayer(store.state.editor.activeLayerId);
   });
 
-  // Embroidery Layer Controls
+  // Embroidery Controls (Per-Object when selected, else Layer Default!)
+  const strokeColorSel = $('le-emb-stroke-color');
+  if (strokeColorSel) {
+    strokeColorSel.innerHTML = `<option value="">Aceeasi culoare</option>`;
+    for (const p of LAYER_PALETTE) {
+      if (p.isTool) continue;
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name;
+      strokeColorSel.appendChild(opt);
+    }
+    strokeColorSel.addEventListener('change', () => {
+      applyEmbPatchToTargets({ strokeLayerId: strokeColorSel.value }, { pushUndo: true });
+    });
+  }
+
   const bindEmbVal = (id, prop, isNum = true, isCheck = false) => {
     const el = $(id);
     const ev = el.type === 'number' ? 'input' : 'change';
     el.addEventListener(ev, () => {
-      const layer = store.state.layers[store.state.editor.activeLayerId];
-      if (!layer || layer.isTool) return;
-      if (!layer.emb) layer.emb = {};
-      layer.emb[prop] = isCheck ? el.checked : (isNum ? Number(el.value) : el.value);
-      renderLayersPanel();
-      updateEmbroideryStatsUI();
-      cad.render();
+      const val = isCheck ? el.checked : (isNum ? Number(el.value) : el.value);
+      const patch = { [prop]: val };
+      if (prop === 'strokeWidth') patch.satinWidth = val;
+      applyEmbPatchToTargets(patch);
     });
   };
-  bindEmbVal('le-emb-type', 'stitchType', false);
   bindEmbVal('le-emb-len', 'stitchLength', true);
   bindEmbVal('le-emb-density', 'density', true);
-  bindEmbVal('le-emb-satinw', 'satinWidth', true);
+  bindEmbVal('le-emb-satinw', 'strokeWidth', true);
   bindEmbVal('le-emb-angle', 'angle', true);
   bindEmbVal('le-emb-pull', 'pullComp', true);
   bindEmbVal('le-emb-underlay', 'underlay', false, true);
+
+  $('btn-emb-apply-layer')?.addEventListener('click', () => {
+    const selObjs = store.getSelectedObjects().filter(o => o.type !== 'image' && !store.state.layers[o.layerId]?.isTool);
+    if (!selObjs.length) return;
+    const src = selObjs[0];
+    const layer = store.state.layers[src.layerId];
+    if (!layer || layer.isTool) return;
+    store.pushHistory();
+    const resolved = resolveObjectEmb(src, layer);
+    layer.emb = { ...resolved };
+    for (const o of store.state.objects) {
+      if (o.layerId === layer.id && o.type !== 'image') {
+        o.emb = { ...resolved };
+      }
+    }
+    renderLayersPanel();
+    updateEmbroideryStatsUI();
+    renderQualityAdvisor();
+    cad.render();
+    showToast(`Setarile au fost aplicate pe toate obiectele din stratul ${layer.id}.`);
+  });
 }
 
 // ---------- Laser <-> Embroidery Mode Switcher, Font Studio & Elna eXpressive 830L ----------
@@ -806,13 +925,13 @@ function applyFontStudioToSelected() {
   o.w = built.width;
   o.h = built.height;
 
-  // Smart Auto-Adapt: dynamically adjust stitch length, satin width, density & underlay when text size changes!
+  // Smart Auto-Adapt: dynamically adjust ONLY this text object's stitch params when size changes!
   if (store.state.appMode === 'embroidery' && $('chk-emb-autoadapt')?.checked) {
     const layer = store.state.layers[o.layerId];
     if (layer && !layer.isTool) {
-      if (!layer.emb) layer.emb = {};
+      const cur = resolveObjectEmb(o, layer);
       const ideal = computeIdealTextEmbroideryParams(o.h, o.fontId);
-      Object.assign(layer.emb, ideal);
+      o.emb = { ...cur, ...ideal };
       renderLayersPanel();
     }
   }
@@ -1087,19 +1206,32 @@ function bindEmbroideryControls() {
     });
   });
 
-  // Visual Stitch Type Cards (both in Cuts tab & Fonts tab)
-  const setLayerStitchType = (stype) => {
-    const layer = store.state.layers[store.state.editor.activeLayerId];
-    if (!layer || layer.isTool) return;
-    if (!layer.emb) layer.emb = {};
-    layer.emb.stitchType = stype;
-    $('le-emb-type').value = stype;
-    renderLayersPanel();
-    updateEmbroideryStatsUI();
-    cad.render();
-  };
-  document.querySelectorAll('#le-stitch-cards .st-card, #fs-stitch-cards .st-card').forEach(card => {
-    card.addEventListener('click', () => setLayerStitchType(card.dataset.stype));
+  // Independent Interior (Fill) & Contour (Stroke) Cards in Cuts tab
+  document.querySelectorAll('#le-fill-cards .st-card').forEach(card => {
+    card.addEventListener('click', () => {
+      const ftype = card.dataset.ftype;
+      const patch = { fillType: ftype };
+      if (ftype === 'applique') patch.strokeType = 'satin';
+      applyEmbPatchToTargets(patch, { pushUndo: true });
+    });
+  });
+  document.querySelectorAll('#le-stroke-cards .st-card').forEach(card => {
+    card.addEventListener('click', () => {
+      applyEmbPatchToTargets({ strokeType: card.dataset.sktype }, { pushUndo: true });
+    });
+  });
+
+  // Quick Stitch Cards in Font Studio tab (also per-object!)
+  document.querySelectorAll('#fs-stitch-cards .st-card').forEach(card => {
+    card.addEventListener('click', () => {
+      const stype = card.dataset.stype;
+      const patch = stype === 'tatami'
+        ? { fillType: 'tatami', strokeType: 'none' }
+        : stype === 'applique'
+          ? { fillType: 'applique', strokeType: 'satin' }
+          : { fillType: 'none', strokeType: stype };
+      applyEmbPatchToTargets(patch, { pushUndo: true });
+    });
   });
 
   // Dedicated Embroidery Font Studio Controls
@@ -1149,9 +1281,15 @@ function bindEmbroideryControls() {
     const built = buildRichVectorText(content, { fontId: activeFontId, fontSize, letterSpacing, arcDeg });
     const lid = store.state.editor.activeLayerId === 'T1' ? 'C08' : store.state.editor.activeLayerId;
     const layer = store.state.layers[lid];
-    if (layer && layer.emb && layer.emb.stitchType === 'running' && activeFontId !== 'hershey') {
-      layer.emb.stitchType = 'satin';
-    }
+    const baseEmb = resolveObjectEmb(null, layer);
+    const activeQuickCard = document.querySelector('#fs-stitch-cards .st-card.active')?.dataset?.stype || 'satin';
+    let textEmb = $('chk-emb-autoadapt')?.checked
+      ? { ...baseEmb, ...computeIdealTextEmbroideryParams(built.height, activeFontId) }
+      : {
+          ...baseEmb,
+          fillType: activeQuickCard === 'tatami' ? 'tatami' : (activeQuickCard === 'applique' ? 'applique' : 'none'),
+          strokeType: activeQuickCard === 'tatami' ? 'none' : (activeQuickCard === 'applique' ? 'satin' : activeQuickCard),
+        };
     store.addObject({
       id: genId('text'),
       type: 'text',
@@ -1162,6 +1300,7 @@ function bindEmbroideryControls() {
       fontSize,
       letterSpacing,
       arcDeg,
+      emb: textEmb,
       cx: store.state.machine.bedWidth / 2,
       cy: store.state.machine.bedHeight / 2,
       w: built.width,
@@ -2808,14 +2947,14 @@ store.subscribe((state, event) => {
   updatePropertiesBar();
   syncFontStudioFromSelection();
   if (state.appMode === 'embroidery') {
-    // If user resized a text object directly on canvas with Auto-Adapt ON, update stitch params smoothly!
+    // If user resized a text object directly on canvas with Auto-Adapt ON, update ONLY that object's stitch params!
     if (event === 'transform' && $('chk-emb-autoadapt')?.checked) {
       const sel = store.getSelectedObjects();
       if (sel.length === 1 && sel[0].type === 'text') {
         const layer = state.layers[sel[0].layerId];
         if (layer && !layer.isTool) {
-          if (!layer.emb) layer.emb = {};
-          Object.assign(layer.emb, computeIdealTextEmbroideryParams(sel[0].h, sel[0].fontId));
+          const cur = resolveObjectEmb(sel[0], layer);
+          sel[0].emb = { ...cur, ...computeIdealTextEmbroideryParams(sel[0].h, sel[0].fontId) };
           renderLayersPanel();
         }
       }

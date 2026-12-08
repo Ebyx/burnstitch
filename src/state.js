@@ -92,10 +92,14 @@ export function createDefaultLayer(paletteItem, order = 0) {
     threshold: 128,                          // 0..255
     // Embroidery settings (preserved independently when switching Laser <-> Embroidery!)
     emb: {
-      stitchType: paletteItem.defaultMode === 'fill' ? 'tatami' : 'running', // 'running' | 'triple' | 'satin' | 'tatami' | 'applique'
+      stitchType: paletteItem.defaultMode === 'fill' ? 'tatami' : 'running', // legacy mirror
+      fillType: paletteItem.defaultMode === 'fill' ? 'tatami' : 'none',      // 'none' | 'tatami' | 'applique'
+      strokeType: paletteItem.defaultMode === 'fill' ? 'none' : 'running',   // 'none' | 'running' | 'triple' | 'satin'
+      strokeWidth: 2.8,                                                      // mm (Satin width & visual stroke thickness)
+      strokeLayerId: '',                                                     // '' = same thread color as object's layer
       stitchLength: 2.5,
       density: 0.42,
-      satinWidth: 3.2,
+      satinWidth: 2.8,
       angle: 0,
       pullComp: 0.25,
       underlay: true,

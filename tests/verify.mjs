@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createInitialState, MATERIAL_PRESETS, store } from '../src/state.js';
 import { setLang, t, getMaterialDisplay } from '../src/i18n.js';
-import { ELNA_830L_HOOPS, generateEmbroideryPlan, encodeJEF, decodeJEF, encodeDST } from '../src/embroidery.js';
+import { ELNA_830L_HOOPS, generateEmbroideryPlan, encodeJEF, decodeJEF, encodeDST, resolveObjectEmb } from '../src/embroidery.js';
 import { runQualityAdvisor, computeIdealTextEmbroideryParams } from '../src/advisor.js';
 import { buildVectorText, buildRichVectorText, getAllFonts } from '../src/font.js';
 import {
@@ -365,7 +365,41 @@ laserAdvState.objects.push(
 const laserIssues = runQualityAdvisor(laserAdvState);
 assert.ok(laserIssues.some(i => i.id === 'laser-order'), 'Should warn when Cut runs before Fill/Engrave');
 
-console.log('19. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
+console.log('19. Verificare Cusaturi independente per obiect & Fill + Stroke separat (grosime + culoare)...');
+const perObjState = createInitialState();
+perObjState.appMode = 'embroidery';
+// Two shapes on the SAME layer C02 with completely independent stitch types!
+const shapeA = {
+  id: 'po_a', type: 'rect', layerId: 'C02', cx: 260, cy: 300, w: 30, h: 30, rotation: 0,
+  emb: { fillType: 'tatami', strokeType: 'none', density: 0.5, stitchLength: 3.0, underlay: false },
+};
+const shapeB = {
+  id: 'po_b', type: 'rect', layerId: 'C02', cx: 340, cy: 300, w: 30, h: 30, rotation: 0,
+  emb: { fillType: 'none', strokeType: 'running', strokeWidth: 1.5, stitchLength: 3.0, underlay: false },
+};
+perObjState.objects.push(shapeA, shapeB);
+assert.equal(resolveObjectEmb(shapeA, perObjState.layers.C02).fillType, 'tatami');
+assert.equal(resolveObjectEmb(shapeA, perObjState.layers.C02).strokeType, 'none');
+assert.equal(resolveObjectEmb(shapeB, perObjState.layers.C02).fillType, 'none');
+assert.equal(resolveObjectEmb(shapeB, perObjState.layers.C02).strokeType, 'running');
+
+const planOnlyA = generateEmbroideryPlan({ ...perObjState, objects: [shapeA] });
+const planOnlyB = generateEmbroideryPlan({ ...perObjState, objects: [shapeB] });
+const planBothSameLayer = generateEmbroideryPlan(perObjState);
+assert.ok(planOnlyA.stats.stitchCount > planOnlyB.stats.stitchCount * 4, 'Tatami fill A must have far more stitches than Running B on same layer');
+assert.equal(planBothSameLayer.stats.colorCount, 1, 'Same thread color C02 for A & B should emit 1 color stop');
+
+// Single shape with Tatami interior + independent Satin stroke (width 4.0mm) in contrasting color C00!
+const badgeObj = {
+  id: 'po_badge', type: 'rect', layerId: 'C02', cx: 300, cy: 300, w: 30, h: 30, rotation: 0,
+  emb: { fillType: 'tatami', strokeType: 'satin', strokeWidth: 4.0, strokeLayerId: 'C00', density: 0.5, stitchLength: 3.0, underlay: false },
+};
+const badgePlan = generateEmbroideryPlan({ ...perObjState, objects: [badgeObj] });
+assert.equal(badgePlan.stats.colorCount, 2, 'Tatami fill (C02) + contrasting Satin stroke (C00) must emit 2 color stops');
+assert.ok(badgePlan.stats.stitchCount > planOnlyA.stats.stitchCount + 150, 'Fill + Satin stroke must generate fill stitches + satin border stitches');
+assert.ok(badgePlan.stats.widthMm > 32.5, `4.0mm Satin border around 30mm rect should span ~34mm (got ${badgePlan.stats.widthMm.toFixed(1)}mm)`);
+
+console.log('20. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const openDivs = (html.match(/<div\b/gi) || []).length;
 const closeDivs = (html.match(/<\/div>/gi) || []).length;

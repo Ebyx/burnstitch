@@ -16,7 +16,7 @@ import {
   inspectGeometryAtPoint,
 } from './geometry.js';
 import { getLang } from './i18n.js';
-import { ELNA_830L_HOOPS } from './embroidery.js';
+import { ELNA_830L_HOOPS, resolveObjectEmb } from './embroidery.js';
 import { buildVectorText } from './font.js';
 import { processRasterImage } from './importers.js';
 
@@ -1595,31 +1595,7 @@ export class CadCanvas {
     if (!polys.length) return;
 
     ctx.save();
-    ctx.strokeStyle = isSelected ? '#60a5fa' : layer.color;
     const isEmb = store.state.appMode === 'embroidery';
-    const stType = layer.emb?.stitchType || 'running';
-
-    if (isEmb && !layer.isTool) {
-      if (obj.type === 'text' && (stType === 'satin' || stType === 'tatami')) {
-        // Rich filled thread rendering for traced Satin/Tatami embroidery fonts!
-        ctx.strokeStyle = isSelected ? '#93c5fd' : layer.color;
-        ctx.lineWidth = 1.6;
-      } else if (stType === 'satin' || stType === 'applique') {
-        ctx.lineWidth = Math.max(2.5, Math.min(12, (layer.emb?.satinWidth || 3.2) * this.zoom * 0.55));
-      } else if (stType === 'triple') {
-        ctx.lineWidth = isSelected ? 3.0 : 2.4;
-      } else {
-        ctx.lineWidth = isSelected ? 2.2 : 1.6;
-        if (stType === 'running') ctx.setLineDash([5, 3]);
-      }
-    } else {
-      ctx.lineWidth = isSelected ? 2.2 : 1.5;
-    }
-    if (layer.isTool) ctx.setLineDash([6, 4]);
-
-    const showFill = isEmb
-      ? ((stType === 'tatami' || (obj.type === 'text' && stType === 'satin')) && !layer.isTool)
-      : ((layer.mode === 'fill' || layer.mode === 'fill+line') && !layer.isTool);
 
     ctx.beginPath();
     for (const sp of polys) {
@@ -1633,11 +1609,68 @@ export class CadCanvas {
       if (sp.closed) ctx.closePath();
     }
 
-    if (showFill) {
-      ctx.fillStyle = this._hexWithAlpha(layer.color, isEmb ? 0.78 : 0.28);
-      ctx.fill('evenodd');
+    if (isEmb && !layer.isTool) {
+      const emb = resolveObjectEmb(obj, layer);
+      const strokeLayer = (emb.strokeLayerId && store.state.layers[emb.strokeLayerId]) || layer;
+      const strokeCol = strokeLayer.color;
+
+      // 1. Interior Fill preview (independent of stroke!)
+      if (emb.fillType === 'tatami') {
+        ctx.fillStyle = this._hexWithAlpha(layer.color, 0.72);
+        ctx.fill('evenodd');
+      } else if (emb.fillType === 'applique') {
+        ctx.fillStyle = this._hexWithAlpha(layer.color, 0.25);
+        ctx.fill('evenodd');
+      } else if (obj.type === 'text' && emb.strokeType === 'satin') {
+        ctx.fillStyle = this._hexWithAlpha(layer.color, 0.78);
+        ctx.fill('evenodd');
+      }
+
+      // 2. Contour / Stroke preview with true proportional mm thickness & stitch pattern
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      if (emb.strokeType !== 'none') {
+        ctx.strokeStyle = strokeCol;
+        if (emb.strokeType === 'satin') {
+          ctx.lineWidth = obj.type === 'text'
+            ? Math.max(1.5, Math.min(8, emb.strokeWidth * this.zoom * 0.45))
+            : Math.max(2.2, Math.min(32, emb.strokeWidth * this.zoom));
+        } else if (emb.strokeType === 'triple') {
+          ctx.lineWidth = Math.max(2.2, Math.min(12, emb.strokeWidth * this.zoom * 0.55));
+        } else {
+          // Running stitch
+          ctx.lineWidth = Math.max(1.4, Math.min(8, emb.strokeWidth * this.zoom * 0.4));
+          ctx.setLineDash([6, 4]);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (emb.fillType === 'none') {
+        // Neither fill nor stroke: faint dashed guide so object stays visible & selectable
+        ctx.strokeStyle = this._hexWithAlpha(layer.color, 0.45);
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Crisp selection highlight hairline on top (never hides actual stroke color/thickness)
+      if (isSelected) {
+        ctx.strokeStyle = '#60a5fa';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.stroke();
+      }
+    } else {
+      ctx.strokeStyle = isSelected ? '#60a5fa' : layer.color;
+      ctx.lineWidth = isSelected ? 2.2 : 1.5;
+      if (layer.isTool) ctx.setLineDash([6, 4]);
+      const showFill = (layer.mode === 'fill' || layer.mode === 'fill+line') && !layer.isTool;
+      if (showFill) {
+        ctx.fillStyle = this._hexWithAlpha(layer.color, 0.28);
+        ctx.fill('evenodd');
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
     ctx.restore();
   }
 
