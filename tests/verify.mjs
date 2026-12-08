@@ -17,7 +17,7 @@ import {
   smoothPolylineChaikin,
   testMarqueeSelection,
 } from '../src/geometry.js';
-import { importDXF, importGcode } from '../src/importers.js';
+import { importDXF, importGcode, importLightBurn } from '../src/importers.js';
 import { generateGcode, generateFrameGcode } from '../src/cam.js';
 import { parseGcodeToSegments } from '../src/preview.js';
 import { buildPatternTiles, computePrintCutAlignment } from '../src/printcut.js';
@@ -183,7 +183,54 @@ assert.equal(gcImported.layerHints[1].maxPower, 20);
 const gcParsed = parseGcodeToSegments(sampleGcode, 1000, 8000);
 assert.ok(gcParsed.segments.filter(s => !s.rapid).length > 30, 'G2 full circle arc should tessellate cleanly for Simulator');
 
-console.log('13. Verificare fisiere HTML, CSS & Launcher...');
+console.log('13. Verificare import LightBurn (.lbrn2 XML: CutSettings, Group, Path Bezier, Rect, Ellipse, Text)...');
+const sampleLbrn2 = `<?xml version="1.0" encoding="UTF-8"?>
+<LightBurnProject AppVersion="1.6.00" FormatVersion="1">
+  <CutSetting type="Cut">
+    <index Value="2"/>
+    <name Value="Taiere"/>
+    <maxPower Value="85"/>
+    <speed Value="15"/>
+    <numPasses Value="2"/>
+    <airAssist Value="1"/>
+  </CutSetting>
+  <CutSetting type="Scan">
+    <index Value="3"/>
+    <name Value="Gravare"/>
+    <maxPower Value="20"/>
+    <speed Value="70"/>
+    <interval Value="0.1"/>
+  </CutSetting>
+  <Shape Type="Group" CutIndex="0">
+    <XForm>1 0 0 1 50 50</XForm>
+    <Children>
+      <Shape Type="Rect" CutIndex="2" W="100" H="60" Cr="5">
+        <XForm>1 0 0 1 0 0</XForm>
+      </Shape>
+      <Shape Type="Path" CutIndex="3">
+        <XForm>1 0 0 1 0 0</XForm>
+        <VertList>V0 0c0x0c0y0c1x10c1y0V30 0c0x20c0y0c1x30c1y10V30 30c0x30c0y20c1x20c1y30V0 30c0x10c0y30c1x0c1y20</VertList>
+        <PrimList>B0 1B1 2B2 3B3 0</PrimList>
+      </Shape>
+      <Shape Type="Ellipse" CutIndex="3" Rx="12" Ry="12">
+        <XForm>1 0 0 1 20 10</XForm>
+      </Shape>
+      <Shape Type="Text" CutIndex="0" Str="MECPOW" H="15">
+        <XForm>1 0 0 1 0 0</XForm>
+      </Shape>
+    </Children>
+  </Shape>
+</LightBurnProject>`;
+const lb = importLightBurn(sampleLbrn2, { bedWidth: 600, bedHeight: 600, fileName: 'proiect_test' });
+assert.equal(lb.layerConfigs.length, 2, 'Should parse 2 CutSetting layers');
+assert.equal(lb.layerConfigs[0].layerId, 'C02');
+assert.equal(lb.layerConfigs[0].speed, 900, '15 mm/s must convert to 900 mm/min');
+assert.equal(lb.layerConfigs[0].maxPower, 85);
+assert.equal(lb.layerConfigs[1].mode, 'fill');
+assert.equal(lb.objects.length, 3, 'Should import Rect + Bezier Path + Ellipse as 3 vector objects');
+assert.equal(lb.textSpecs.length, 1, 'Should import Text shape');
+
+console.log('14. Verificare fisiere HTML, CSS & Launcher...');
 assert.ok(fs.existsSync(path.join(root, 'index.html')));
 assert.ok(fs.existsSync(path.join(root, 'styles.css')));
 assert.ok(fs.existsSync(path.join(root, 'server.js')));

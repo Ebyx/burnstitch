@@ -8,7 +8,7 @@ import {
   createPathObjectFromWorldSubpaths,
 } from './geometry.js';
 import { buildVectorText } from './font.js';
-import { importSVG, importDXF, importGcode, loadImageFile } from './importers.js';
+import { importSVG, importDXF, importGcode, importLightBurn, loadImageFile } from './importers.js';
 import { generateGcode, generateFrameGcode } from './cam.js';
 import { GrblController } from './grbl.js';
 import { CadCanvas } from './canvas.js';
@@ -1124,6 +1124,89 @@ async function handleFiles(fileList) {
         await store.loadProject(txt);
         cad.fitBed();
         showToast(`Proiect "${file.name}" incarcat.`);
+      } else if (ext === 'lbrn2' || ext === 'lbrn') {
+        const txt = await file.text();
+        const res = importLightBurn(txt, {
+          bedWidth,
+          bedHeight,
+          fileName: file.name.replace(/\.lbrn2?$/i, ''),
+        });
+        // Apply imported LightBurn CutSettings onto matching layers
+        for (const cfg of res.layerConfigs) {
+          const l = store.state.layers[cfg.layerId];
+          if (l && !l.isTool) {
+            Object.assign(l, {
+              mode: cfg.mode,
+              speed: cfg.speed,
+              maxPower: cfg.maxPower,
+              minPower: cfg.minPower,
+              passes: cfg.passes,
+              kerf: cfg.kerf,
+              lineInterval: cfg.lineInterval,
+              scanAngle: cfg.scanAngle,
+              dpi: cfg.dpi,
+              dither: cfg.dither,
+              airAssist: cfg.airAssist,
+              output: cfg.output,
+              crossHatch: cfg.crossHatch,
+              bidirectional: cfg.bidirectional,
+              overscan: cfg.overscan,
+            });
+          }
+        }
+        const toAdd = [...res.objects];
+        for (const ts of res.textSpecs || []) {
+          const built = buildVectorText(ts.text, ts.fontSize || 20);
+          toAdd.push({
+            id: genId('text'),
+            type: 'text',
+            name: `Text: ${ts.text.slice(0, 18)}`,
+            layerId: ts.layerId,
+            text: ts.text,
+            fontSize: ts.fontSize || 20,
+            cx: ts.cx,
+            cy: ts.cy,
+            w: built.width,
+            h: built.height,
+            rotation: ts.rotation || 0,
+            flipX: false,
+            flipY: false,
+          });
+        }
+        for (const bs of res.bitmapSpecs || []) {
+          try {
+            const img = new Image();
+            await new Promise((resolve, reject) => {
+              img.onload = resolve;
+              img.onerror = reject;
+              img.src = bs.dataUrl;
+            });
+            toAdd.push({
+              id: genId('img'),
+              type: 'image',
+              name: bs.name,
+              layerId: bs.layerId,
+              cx: bs.cx,
+              cy: bs.cy,
+              w: Math.max(1, bs.w),
+              h: Math.max(1, bs.h),
+              rotation: bs.rotation || 0,
+              flipX: false,
+              flipY: false,
+              naturalWidth: img.naturalWidth,
+              naturalHeight: img.naturalHeight,
+              dataUrl: bs.dataUrl,
+              _imgEl: img,
+            });
+            if (store.state.layers[bs.layerId] && !store.state.layers[bs.layerId].isTool) {
+              store.state.layers[bs.layerId].mode = 'image';
+            }
+          } catch { /* skip unreadable bitmap */ }
+        }
+        if (!toAdd.length) throw new Error('Nu au fost gasite obiecte compatibile in fisierul LightBurn.');
+        store.addObjects(toAdd);
+        cad.fitSelection();
+        showToast(`Importat LightBurn "${file.name}": ${toAdd.length} obiect(e) si ${res.layerConfigs.length} strat(uri).`);
       } else if (ext === 'svg') {
         const txt = await file.text();
         const objs = importSVG(txt, { bedWidth, bedHeight, fileName: file.name.replace(/\.svg$/i, '') });

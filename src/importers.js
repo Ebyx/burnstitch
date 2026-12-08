@@ -1167,3 +1167,503 @@ export function importGcode(gcodeText, { bedWidth = 600, bedHeight = 600, sMax =
 
   return { objects, layerHints };
 }
+
+// ---------- LightBurn Native Project Importer (.lbrn2 & .lbrn XML) ----------
+function decodeXmlEntities(str) {
+  return String(str || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * Lightweight self-contained XML parser (works in both Browser and Node.js tests).
+ */
+function parseSimpleXml(xml) {
+  const root = { tag: '#root', attrs: {}, children: [], text: '' };
+  const stack = [root];
+  const tokenRe = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<\/([A-Za-z0-9_:-]+)\s*>|<([A-Za-z0-9_:-]+)((?:\s+[^<>]*?)?)(\/?)>|([^<]+)/g;
+  let m;
+
+  while ((m = tokenRe.exec(xml)) !== null) {
+    const parent = stack[stack.length - 1];
+    if (m[1] !== undefined) {
+      parent.text += m[1];
+    } else if (m[2]) {
+      // Closing tag
+      for (let k = stack.length - 1; k > 0; k--) {
+        if (stack[k].tag === m[2]) {
+          stack.length = k;
+          break;
+        }
+      }
+    } else if (m[3]) {
+      const attrs = {};
+      const attrStr = m[4] || '';
+      const attrRe = /([A-Za-z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+      let am;
+      while ((am = attrRe.exec(attrStr)) !== null) {
+        attrs[am[1]] = decodeXmlEntities(am[2] !== undefined ? am[2] : am[3]);
+      }
+      const node = { tag: m[3], attrs, children: [], text: '' };
+      parent.children.push(node);
+      if (m[5] !== '/') {
+        stack.push(node);
+      }
+    } else if (m[6]) {
+      const txt = m[6].trim();
+      if (txt) parent.text += decodeXmlEntities(m[6]);
+    }
+  }
+  return root;
+}
+
+function xmlChild(node, tag) {
+  return node.children.find(c => c.tag === tag) || null;
+}
+
+function xmlChildVal(node, tag, fallback = null) {
+  const c = xmlChild(node, tag);
+  if (!c) return fallback;
+  if (c.attrs.Value !== undefined) return c.attrs.Value;
+  return c.text.trim() || fallback;
+}
+
+function parseLbrnXForm(shapeNode) {
+  const xf = xmlChild(shapeNode, 'XForm');
+  if (!xf || !xf.text.trim()) return MAT_ID;
+  const nums = xf.text.trim().split(/\s+/).map(Number);
+  if (nums.length >= 6 && nums.every(Number.isFinite)) {
+    return nums.slice(0, 6);
+  }
+  return MAT_ID;
+}
+
+function parseLbrn2VertList(str) {
+  if (!str) return [];
+  const verts = [];
+  // Each vertex starts with 'V' followed by "x y" and optional c0x/c0y/c1x/c1y tokens
+  const parts = str.trim().split('V');
+  for (const part of parts) {
+    const p = part.trim();
+    if (!p) continue;
+    const xyMatch = p.match(/^([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s+([+-]?\d*\.?\d+(?:e[+-]?\d+)?)(.*)$/i);
+    if (!xyMatch) continue;
+    const x = parseFloat(xyMatch[1]);
+    const y = parseFloat(xyMatch[2]);
+    const rest = xyMatch[3] || '';
+
+    const c0xM = rest.match(/c0x([+-]?\d*\.?\d+(?:e[+-]?\d+)?)/i);
+    const c0yM = rest.match(/c0y([+-]?\d*\.?\d+(?:e[+-]?\d+)?)/i);
+    const c1xM = rest.match(/c1x([+-]?\d*\.?\d+(?:e[+-]?\d+)?)/i);
+    const c1yM = rest.match(/c1y([+-]?\d*\.?\d+(?:e[+-]?\d+)?)/i);
+
+    // Note: LightBurn sometimes emits shorthand "c0x1" without c0y meaning handle unused
+    const hasC0 = !!(c0xM && c0yM);
+    const hasC1 = !!(c1xM && c1yM);
+
+    verts.push({
+      x, y,
+      c0x: hasC0 ? parseFloat(c0xM[1]) : x,
+      c0y: hasC0 ? parseFloat(c0yM[1]) : y,
+      c1x: hasC1 ? parseFloat(c1xM[1]) : x,
+      c1y: hasC1 ? parseFloat(c1yM[1]) : y,
+    });
+  }
+  return verts;
+}
+
+function parseLbrn2PrimList(str, vertCount) {
+  const prims = [];
+  const trimmed = (str || '').trim();
+  if (!trimmed) return prims;
+
+  if (trimmed === 'LineClosed' || trimmed === 'LineOpen') {
+    const closed = trimmed === 'LineClosed';
+    for (let i = 0; i < vertCount - 1; i++) {
+      prims.push({ type: 'L', i0: i, i1: i + 1 });
+    }
+    if (closed && vertCount >= 3) {
+      prims.push({ type: 'L', i0: vertCount - 1, i1: 0 });
+    }
+    return prims;
+  }
+
+  const re = /([LB])\s*(\d+)\s+(\d+)/gi;
+  let m;
+  while ((m = re.exec(trimmed)) !== null) {
+    prims.push({ type: m[1].toUpperCase(), i0: parseInt(m[2], 10), i1: parseInt(m[3], 10) });
+  }
+  return prims;
+}
+
+function buildSubpathsFromVertsAndPrims(verts, prims) {
+  if (!verts.length) return [];
+  // Fallback: if no prims listed, connect vertices sequentially
+  if (!prims.length && verts.length >= 2) {
+    return [{ closed: false, points: verts.map(v => ({ x: v.x, y: v.y })) }];
+  }
+
+  const subpaths = [];
+  let cur = null;
+  let lastIdx = -1;
+
+  const flush = () => {
+    if (cur && cur.points.length >= 2) {
+      const f = cur.points[0], l = cur.points[cur.points.length - 1];
+      if (cur.points.length >= 4 && Math.hypot(l.x - f.x, l.y - f.y) < 0.02) {
+        cur.points.pop();
+        cur.closed = true;
+      }
+      subpaths.push(cur);
+    }
+    cur = null;
+    lastIdx = -1;
+  };
+
+  for (const pr of prims) {
+    const a = verts[pr.i0];
+    const b = verts[pr.i1];
+    if (!a || !b) continue;
+
+    if (!cur || lastIdx !== pr.i0) {
+      flush();
+      cur = { closed: false, points: [{ x: a.x, y: a.y }] };
+    }
+
+    if (pr.type === 'B') {
+      const segPts = sampleCubic(a.x, a.y, a.c1x, a.c1y, b.c0x, b.c0y, b.x, b.y, 16);
+      cur.points.push(...segPts);
+    } else {
+      cur.points.push({ x: b.x, y: b.y });
+    }
+    lastIdx = pr.i1;
+  }
+  flush();
+  return subpaths;
+}
+
+function cutIndexToLayerId(idx) {
+  const n = parseInt(idx, 10);
+  if (Number.isNaN(n) || n < 0) return 'C00';
+  if (n >= 29) return 'T1'; // LightBurn T1 / T2 tool layers (indices 30/31)
+  return LAYER_PALETTE[n % 16].id;
+}
+
+/**
+ * Parses LightBurn .lbrn2 and legacy .lbrn XML project files.
+ * Returns { objects, bitmapSpecs, layerConfigs }
+ */
+export function importLightBurn(xmlText, { bedWidth = 600, bedHeight = 600, fileName = 'LightBurn' } = {}) {
+  const tree = parseSimpleXml(xmlText);
+  const proj = tree.children.find(c => c.tag === 'LightBurnProject') || tree;
+
+  // 1. Parse CutSetting & CutSetting_Img layers
+  const layerConfigs = [];
+  for (const child of proj.children) {
+    if (child.tag === 'CutSetting' || child.tag === 'CutSetting_Img') {
+      const idxVal = xmlChildVal(child, 'index', '0');
+      const layerId = cutIndexToLayerId(idxVal);
+      const rawType = (child.attrs.type || '').toLowerCase();
+      let mode = 'line';
+      if (child.tag === 'CutSetting_Img' || rawType === 'image') mode = 'image';
+      else if (rawType.includes('scan') && rawType.includes('cut')) mode = 'fill+line';
+      else if (rawType.includes('scan') || rawType === 'fill') mode = 'fill';
+
+      // LightBurn XML stores speed in mm/sec -> convert to mm/min!
+      const speedMmSec = parseFloat(xmlChildVal(child, 'speed', '20'));
+      const speedMmMin = Math.max(10, Math.round((Number.isFinite(speedMmSec) ? speedMmSec : 20) * 60));
+
+      const maxPower = parseFloat(xmlChildVal(child, 'maxPower', '50'));
+      const minPower = parseFloat(xmlChildVal(child, 'minPower', '0'));
+      const passes = parseInt(xmlChildVal(child, 'numPasses', '1'), 10);
+      const kerf = parseFloat(xmlChildVal(child, 'kerf', '0'));
+      const interval = parseFloat(xmlChildVal(child, 'interval', '0.1'));
+      const angle = parseFloat(xmlChildVal(child, 'angle', '0'));
+      const dpi = parseFloat(xmlChildVal(child, 'DPI', '254'));
+      const airAssist = xmlChildVal(child, 'airAssist', '0') === '1';
+      const doOutput = xmlChildVal(child, 'doOutput', '1') !== '0';
+      const crossHatch = xmlChildVal(child, 'crossHatch', '0') === '1';
+      const bidir = xmlChildVal(child, 'bidir', '1') !== '0';
+      const overScan = parseFloat(xmlChildVal(child, 'overScanning', '2.5'));
+      const ditherRaw = (xmlChildVal(child, 'ditherMode', 'floyd') || 'floyd').toLowerCase();
+      const dither = ditherRaw.includes('jarvis') ? 'jarvis'
+        : ditherRaw.includes('atkinson') ? 'atkinson'
+        : ditherRaw.includes('thresh') ? 'threshold'
+        : ditherRaw.includes('gray') ? 'grayscale'
+        : 'floyd';
+
+      layerConfigs.push({
+        layerId,
+        name: xmlChildVal(child, 'name', layerId),
+        mode,
+        speed: speedMmMin,
+        maxPower: Number.isFinite(maxPower) ? maxPower : 50,
+        minPower: Number.isFinite(minPower) ? minPower : 0,
+        passes: Number.isFinite(passes) && passes > 0 ? passes : 1,
+        kerf: Number.isFinite(kerf) ? kerf : 0,
+        lineInterval: Number.isFinite(interval) && interval > 0 ? interval : 0.1,
+        scanAngle: Number.isFinite(angle) ? angle : 0,
+        dpi: Number.isFinite(dpi) && dpi > 10 ? dpi : 254,
+        dither,
+        airAssist,
+        output: doOutput,
+        crossHatch,
+        bidirectional: bidir,
+        overscan: Number.isFinite(overScan) ? overScan : 2.5,
+      });
+    }
+  }
+
+  // 2. Walk Shapes recursively (with hierarchical XForm matrix composition)
+  const rawShapes = []; // { kind: 'vector', layerId, name, subpaths } | { kind: 'text', ... } | { kind: 'bitmap', ... }
+
+  function walkShape(node, parentMat) {
+    if (node.tag !== 'Shape') return;
+    const type = node.attrs.Type || '';
+    const localMat = parseLbrnXForm(node);
+    const mat = matMul(parentMat, localMat);
+    const layerId = cutIndexToLayerId(node.attrs.CutIndex ?? '0');
+
+    if (type === 'Group') {
+      const childrenEl = xmlChild(node, 'Children');
+      if (childrenEl) {
+        for (const ch of childrenEl.children) walkShape(ch, mat);
+      }
+      return;
+    }
+
+    if (type === 'Path') {
+      let verts = [];
+      let prims = [];
+      const vl = xmlChild(node, 'VertList');
+      const pl = xmlChild(node, 'PrimList');
+
+      if (vl) {
+        verts = parseLbrn2VertList(vl.text);
+        prims = parseLbrn2PrimList(pl ? pl.text : '', verts.length);
+      } else {
+        // Legacy .lbrn v1 (<V> and <P> elements)
+        for (const c of node.children) {
+          if (c.tag === 'V') {
+            const x = parseFloat(c.attrs.vx || 0);
+            const y = parseFloat(c.attrs.vy || 0);
+            verts.push({
+              x, y,
+              c0x: c.attrs.c0x !== undefined ? parseFloat(c.attrs.c0x) : x,
+              c0y: c.attrs.c0y !== undefined ? parseFloat(c.attrs.c0y) : y,
+              c1x: c.attrs.c1x !== undefined ? parseFloat(c.attrs.c1x) : x,
+              c1y: c.attrs.c1y !== undefined ? parseFloat(c.attrs.c1y) : y,
+            });
+          } else if (c.tag === 'P') {
+            prims.push({
+              type: (c.attrs.T || 'L').toUpperCase(),
+              i0: parseInt(c.attrs.p0 || 0, 10),
+              i1: parseInt(c.attrs.p1 || 0, 10),
+            });
+          }
+        }
+      }
+
+      const localSps = buildSubpathsFromVertsAndPrims(verts, prims);
+      if (localSps.length) {
+        rawShapes.push({
+          kind: 'vector',
+          layerId,
+          name: `${fileName} Path`,
+          subpaths: localSps.map(sp => ({
+            closed: sp.closed,
+            points: sp.points.map(p => matApply(mat, p.x, p.y)),
+          })),
+        });
+      }
+    } else if (type === 'Rect') {
+      const w = parseFloat(node.attrs.W || 0);
+      const h = parseFloat(node.attrs.H || 0);
+      const cr = Math.min(Math.max(0, parseFloat(node.attrs.Cr || 0)), w / 2, h / 2);
+      if (w > 0 && h > 0) {
+        const hw = w / 2, hh = h / 2;
+        let pts;
+        if (cr < 0.01) {
+          pts = [{ x: -hw, y: -hh }, { x: hw, y: -hh }, { x: hw, y: hh }, { x: -hw, y: hh }];
+        } else {
+          pts = [];
+          const corners = [
+            { cx: hw - cr, cy: -hh + cr, a0: -Math.PI / 2, a1: 0 },
+            { cx: hw - cr, cy: hh - cr, a0: 0, a1: Math.PI / 2 },
+            { cx: -hw + cr, cy: hh - cr, a0: Math.PI / 2, a1: Math.PI },
+            { cx: -hw + cr, cy: -hh + cr, a0: Math.PI, a1: Math.PI * 1.5 },
+          ];
+          for (const c of corners) {
+            for (let k = 0; k <= 8; k++) {
+              const a = c.a0 + ((c.a1 - c.a0) * k) / 8;
+              pts.push({ x: c.cx + Math.cos(a) * cr, y: c.cy + Math.sin(a) * cr });
+            }
+          }
+        }
+        rawShapes.push({
+          kind: 'vector',
+          layerId,
+          name: `${fileName} Rect`,
+          subpaths: [{ closed: true, points: pts.map(p => matApply(mat, p.x, p.y)) }],
+        });
+      }
+    } else if (type === 'Ellipse') {
+      const rx = parseFloat(node.attrs.Rx || 0);
+      const ry = parseFloat(node.attrs.Ry || rx);
+      if (rx > 0 && ry > 0) {
+        const pts = [];
+        for (let k = 0; k < 64; k++) {
+          const a = (k / 64) * Math.PI * 2;
+          pts.push(matApply(mat, Math.cos(a) * rx, Math.sin(a) * ry));
+        }
+        rawShapes.push({
+          kind: 'vector',
+          layerId,
+          name: `${fileName} Ellipse`,
+          subpaths: [{ closed: true, points: pts }],
+        });
+      }
+    } else if (type === 'Polygon') {
+      const rx = parseFloat(node.attrs.Rx || 0);
+      const ry = parseFloat(node.attrs.Ry || rx);
+      const sides = Math.max(3, parseInt(node.attrs.N || 6, 10));
+      if (rx > 0 && ry > 0) {
+        const pts = [];
+        for (let k = 0; k < sides; k++) {
+          const a = -Math.PI / 2 + (k / sides) * Math.PI * 2;
+          pts.push(matApply(mat, Math.cos(a) * rx, Math.sin(a) * ry));
+        }
+        rawShapes.push({
+          kind: 'vector',
+          layerId,
+          name: `${fileName} Polygon`,
+          subpaths: [{ closed: true, points: pts }],
+        });
+      }
+    } else if (type === 'Text') {
+      const backup = xmlChild(node, 'BackupPath');
+      if (backup) {
+        const innerShapes = backup.children.filter(c => c.tag === 'Shape');
+        if (innerShapes.length) {
+          for (const is of innerShapes) walkShape(is, mat);
+          return;
+        }
+        const bvl = xmlChild(backup, 'VertList');
+        const bpl = xmlChild(backup, 'PrimList');
+        if (bvl) {
+          const verts = parseLbrn2VertList(bvl.text);
+          const prims = parseLbrn2PrimList(bpl ? bpl.text : '', verts.length);
+          const localSps = buildSubpathsFromVertsAndPrims(verts, prims);
+          if (localSps.length) {
+            rawShapes.push({
+              kind: 'vector',
+              layerId,
+              name: `Text: ${(node.attrs.Str || '').slice(0, 18)}`,
+              subpaths: localSps.map(sp => ({
+                closed: sp.closed,
+                points: sp.points.map(p => matApply(mat, p.x, p.y)),
+              })),
+            });
+            return;
+          }
+        }
+      }
+      const str = node.attrs.Str || '';
+      const h = parseFloat(node.attrs.H || 20);
+      const pos = matApply(mat, 0, 0);
+      const rot = Math.atan2(mat[1], mat[0]) * (180 / Math.PI);
+      if (str.trim()) {
+        rawShapes.push({
+          kind: 'text',
+          layerId,
+          text: str,
+          fontSize: Math.max(3, h),
+          x: pos.x,
+          y: pos.y,
+          rotation: -rot,
+        });
+      }
+    } else if (type === 'Bitmap') {
+      const w = parseFloat(node.attrs.W || 50);
+      const h = parseFloat(node.attrs.H || 50);
+      const b64 = (node.attrs.Data || '').trim();
+      if (b64) {
+        const pCenter = matApply(mat, 0, 0);
+        const sx = Math.hypot(mat[0], mat[1]) || 1;
+        const sy = Math.hypot(mat[2], mat[3]) || 1;
+        const rot = Math.atan2(mat[1], mat[0]) * (180 / Math.PI);
+        const mime = b64.startsWith('/9j/') ? 'image/jpeg' : 'image/png';
+        rawShapes.push({
+          kind: 'bitmap',
+          layerId,
+          name: node.attrs.File || `${fileName} Bitmap`,
+          x: pCenter.x,
+          y: pCenter.y,
+          w: w * sx,
+          h: h * sy,
+          rotation: -rot,
+          dataUrl: b64.startsWith('data:') ? b64 : `data:${mime};base64,${b64}`,
+        });
+      }
+    }
+  }
+
+  for (const child of proj.children) {
+    if (child.tag === 'Shape') walkShape(child, MAT_ID);
+  }
+
+  // 3. Flip LightBurn Y-down coordinates -> LaserBurn Y-up Cartesian mm & fit on bed if needed
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const trackPt = (x, y) => {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  };
+
+  for (const sh of rawShapes) {
+    if (sh.kind === 'vector') {
+      for (const sp of sh.subpaths) {
+        for (const p of sp.points) {
+          p.y = -p.y;
+          trackPt(p.x, p.y);
+        }
+      }
+    } else {
+      sh.y = -sh.y;
+      trackPt(sh.x, sh.y);
+    }
+  }
+
+  if (!isFinite(minX)) return { objects: [], bitmapSpecs: [], textSpecs: [], layerConfigs };
+
+  const totalW = maxX - minX;
+  const totalH = maxY - minY;
+  const shiftX = (bedWidth - totalW) / 2 - minX;
+  const shiftY = (bedHeight - totalH) / 2 - minY;
+
+  // Group vector shapes cleanly per layer or keep separate shapes so users can move individual parts!
+  const objects = [];
+  const bitmapSpecs = [];
+  const textSpecs = [];
+
+  for (const sh of rawShapes) {
+    if (sh.kind === 'vector') {
+      const shifted = sh.subpaths.map(sp => ({
+        closed: sp.closed,
+        points: sp.points.map(p => ({ x: p.x + shiftX, y: p.y + shiftY })),
+      }));
+      const obj = createPathObjectFromWorldSubpaths(shifted, { name: sh.name, layerId: sh.layerId });
+      if (obj) objects.push(obj);
+    } else if (sh.kind === 'text') {
+      textSpecs.push({ ...sh, cx: sh.x + shiftX, cy: sh.y + shiftY });
+    } else if (sh.kind === 'bitmap') {
+      bitmapSpecs.push({ ...sh, cx: sh.x + shiftX, cy: sh.y + shiftY });
+    }
+  }
+
+  return { objects, bitmapSpecs, textSpecs, layerConfigs };
+}

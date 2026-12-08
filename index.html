@@ -17,10 +17,10 @@
 
       <div class="top-group">
         <button id="btn-new" class="tb-btn icon-only" title="Proiect Nou">📄</button>
-        <button id="btn-open" class="tb-btn icon-only" title="Deschide Proiect (.lburn)">📂</button>
+        <button id="btn-open" class="tb-btn icon-only" title="Deschide Proiect (.lburn, .lbrn2, .lbrn)">📂</button>
         <button id="btn-save" class="tb-btn icon-only" title="Salveaza Proiect (.lburn)">💾</button>
         <span class="sep"></span>
-        <button id="btn-import" class="tb-btn accent" title="Importa SVG, DXF, G-code (.nc/.gcode), PNG, JPG">📥 Import</button>
+        <button id="btn-import" class="tb-btn accent" title="Importa SVG, DXF, LightBurn (.lbrn2/.lbrn), G-code, Foto">📥 Import</button>
         <button id="btn-export-gcode" class="tb-btn" title="Exporta fisier G-code (.nc)">⚡ G-code</button>
         <button id="btn-preview" class="tb-btn primary" title="Previzualizare traseu & simulator laser">▶ Simulare</button>
       </div>
@@ -136,7 +136,7 @@
         <div class="canvas-wrap" id="canvas-wrap">
           <canvas id="cad-canvas"></canvas>
           <div id="drop-overlay" class="drop-overlay hidden">
-            <div class="drop-box">Trage aici fisiere SVG, DXF, G-code (.nc/.gcode), PNG, JPG sau .lburn</div>
+            <div class="drop-box">Trage aici fisiere LightBurn (.lbrn2 / .lbrn), SVG, DXF, G-code, PNG/JPG sau .lburn</div>
           </div>
           <div class="canvas-hint" id="canvas-hint">Roata: Zoom | Click dreapta / Space: Pan | Tab: Ascunde panoul dreapta</div>
 
@@ -482,8 +482,8 @@
   </div>
 
   <!-- HIDDEN FILE INPUTS -->
-  <input type="file" id="file-import" accept=".svg,.dxf,.nc,.gcode,.gc,.tap,.png,.jpg,.jpeg,.bmp,.webp" multiple hidden />
-  <input type="file" id="file-open-project" accept=".lburn,.json" hidden />
+  <input type="file" id="file-import" accept=".svg,.dxf,.lbrn2,.lbrn,.nc,.gcode,.gc,.tap,.png,.jpg,.jpeg,.bmp,.webp" multiple hidden />
+  <input type="file" id="file-open-project" accept=".lburn,.lbrn2,.lbrn,.json" hidden />
   <input type="file" id="file-run-gcode" accept=".nc,.gcode,.gc,.tap,.txt" hidden />
 
   <!-- MODAL: TOOLPATH PREVIEW & SIMULATOR -->
