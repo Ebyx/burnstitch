@@ -215,12 +215,12 @@ export const TRANSLATIONS = {
     // Hints
     hint_select: 'Selectie Stanga→Dreapta (Rosu): doar obiecte intregi | Dreapta→Stanga (Verde): tot ce atinge | Roata: Zoom | Tab: Panou',
     hint_node: 'Click forma -> Trage noduri albastre | Click punct verde: Adauga nod | Click dreapta / Del: Sterge nod | S: Netezeste curba',
-    hint_line: 'Click succesiv pentru segmente | Click pe primul punct inchide forma | Enter / Dublu-click termina',
+    hint_line: 'Click pentru segmente | Shift: unghi la 15° | Click pe primul punct inchide | Enter / Dublu-click termina',
     hint_rect: 'Trage pe masa pentru dreptunghi (Shift = patrat)',
     hint_ellipse: 'Trage pe masa pentru elipsa (Shift = cerc)',
     hint_polygon: 'Trage pe masa pentru poligon regulat (Shift = regulat)',
     hint_text: 'Click pe masa unde vrei sa plasezi textul vectorial',
-    hint_measure: 'Trage intre doua puncte pentru a masura distanta in mm',
+    hint_measure: 'Hover/Click pe latura sau colt curbat: Lungime, Raza R, Perimetru | Drag: Rigla (Snap noduri, Shift = unghi 15°)',
     hint_jog: 'Click oriunde pe masa pentru a muta capul laser la acele coordonate',
     hint_pan: 'Trage pentru a deplasa vizualizarea mesei',
 
@@ -445,12 +445,12 @@ export const TRANSLATIONS = {
     // Hints
     hint_select: 'Left→Right drag (Red): enclosing only | Right→Left drag (Green): crossing selection | Wheel: Zoom | Tab: Panel',
     hint_node: 'Click shape -> Drag blue nodes | Click green dot: Insert node | Right-click / Del: Delete node | S: Smooth curve',
-    hint_line: 'Click points to draw segments | Click first point to close | Enter / Double-click finishes',
+    hint_line: 'Click to add segments | Shift: 15° angle lock | Click first point to close | Enter / Double-click finishes',
     hint_rect: 'Drag on bed to draw rectangle (Shift = square)',
     hint_ellipse: 'Drag on bed to draw ellipse (Shift = circle)',
     hint_polygon: 'Drag on bed to draw polygon (Shift = regular)',
     hint_text: 'Click on bed where you want to place vector text',
-    hint_measure: 'Drag between two points to measure exact mm distance',
+    hint_measure: 'Hover/Click edge or curved corner: Length, Radius R, Perimeter | Drag: Ruler (Snap nodes, Shift = 15° lock)',
     hint_jog: 'Click anywhere on bed to jog laser head to those coordinates',
     hint_pan: 'Drag to pan the workspace view',
 

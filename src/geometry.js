@@ -749,3 +749,306 @@ export function smoothPolylineChaikin(sp, iterations = 1) {
   }
   return { closed: !!sp.closed, points: pts };
 }
+
+// ---------- Precision CAD Measurement & Smart Snapping Engine ----------
+
+export function polylineLength(sp) {
+  const pts = sp?.points;
+  if (!pts || pts.length < 2) return 0;
+  let total = 0;
+  const count = sp.closed ? pts.length : pts.length - 1;
+  for (let i = 0; i < count; i++) {
+    total += dist(pts[i], pts[(i + 1) % pts.length]);
+  }
+  return total;
+}
+
+/**
+ * Exact 3-point circumcircle fit. Returns { cx, cy, r } or null if points are collinear.
+ */
+export function fitCircle3Points(a, b, c) {
+  const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+  if (Math.abs(d) < 1e-6) return null;
+  const a2 = a.x * a.x + a.y * a.y;
+  const b2 = b.x * b.x + b.y * b.y;
+  const c2 = c.x * c.x + c.y * c.y;
+  const cx = (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d;
+  const cy = (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d;
+  const r = Math.hypot(a.x - cx, a.y - cy);
+  if (!isFinite(r) || r > 1e5 || r < 0.05) return null;
+  return { cx, cy, r };
+}
+
+function normAngleDiff(a1, a2) {
+  let d = a2 - a1;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/**
+ * Finds the nearest snap target (vertex, edge midpoint, or object center) within snapRadiusMm.
+ */
+export function findNearestSnapPoint(wx, wy, objects, layers, snapRadiusMm = 4.0) {
+  let best = null;
+  let bestD = snapRadiusMm;
+
+  for (const obj of objects) {
+    const l = layers[obj.layerId];
+    if (!l || !l.show) continue;
+
+    // Object center snap
+    const dc = Math.hypot(wx - obj.cx, wy - obj.cy);
+    if (dc < bestD) {
+      bestD = dc;
+      best = { x: obj.cx, y: obj.cy, kind: 'center' };
+    }
+
+    const polys = getWorldPolylines(obj);
+    for (const sp of polys) {
+      const pts = sp.points;
+      if (!pts || pts.length < 2) continue;
+      for (let i = 0; i < pts.length; i++) {
+        const dv = Math.hypot(wx - pts[i].x, wy - pts[i].y);
+        if (dv <= bestD) {
+          // Slight priority for exact vertices over centers
+          bestD = dv - 1e-4;
+          best = { x: pts[i].x, y: pts[i].y, kind: 'vertex' };
+        }
+      }
+      const count = sp.closed ? pts.length : pts.length - 1;
+      for (let i = 0; i < count; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        if (dist(a, b) < 1.5) continue;
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        const dm = Math.hypot(wx - mx, wy - my);
+        if (dm < bestD) {
+          bestD = dm;
+          best = { x: mx, y: my, kind: 'midpoint' };
+        }
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Inspects vector geometry at (wx, wy) within tolMm:
+ * - Detects straight edges (merges collinear segments) -> length, angle, dX, dY, perimeter, area
+ * - Detects curved corners / arcs / circles -> exact radius R, diameter Ø, arc length, sweep angle, center, perimeter, area
+ */
+export function inspectGeometryAtPoint(wx, wy, objects, layers, tolMm = 3.0) {
+  let hit = null;
+  let bestD = tolMm;
+
+  for (let oi = objects.length - 1; oi >= 0; oi--) {
+    const obj = objects[oi];
+    const l = layers[obj.layerId];
+    if (!l || !l.show || obj.type === 'image') continue;
+
+    const b = getObjectBounds(obj);
+    if (wx < b.minX - tolMm || wx > b.maxX + tolMm || wy < b.minY - tolMm || wy > b.maxY + tolMm) continue;
+
+    const polys = getWorldPolylines(obj);
+    for (const sp of polys) {
+      const pts = sp.points;
+      if (!pts || pts.length < 2) continue;
+      const count = sp.closed ? pts.length : pts.length - 1;
+      for (let i = 0; i < count; i++) {
+        const a = pts[i], c = pts[(i + 1) % pts.length];
+        if (dist(a, c) < 1e-4) continue;
+        const d = distToSegment(wx, wy, a.x, a.y, c.x, c.y);
+        if (d < bestD) {
+          bestD = d;
+          hit = { obj, sp, segIdx: i };
+        }
+      }
+    }
+  }
+
+  if (!hit) return null;
+
+  const { obj, sp, segIdx } = hit;
+  // Deduplicate consecutive identical points for clean curvature analysis
+  const rawPts = sp.points;
+  const pts = [];
+  for (const p of rawPts) {
+    if (!pts.length || dist(pts[pts.length - 1], p) > 1e-3) pts.push(p);
+  }
+  if (sp.closed && pts.length > 2 && dist(pts[0], pts[pts.length - 1]) < 1e-3) pts.pop();
+  if (pts.length < 2) return null;
+
+  const n = pts.length;
+  const segCount = sp.closed ? n : n - 1;
+  const perimeterMm = polylineLength({ closed: sp.closed, points: pts });
+  const areaMm2 = sp.closed && n >= 3 ? Math.abs(polygonSignedArea(pts)) : 0;
+
+  // Exact circle shortcut for native circular ellipse
+  if (obj.type === 'ellipse' && Math.abs(obj.w - obj.h) < 0.05) {
+    const r = obj.w / 2;
+    return {
+      kind: 'arc',
+      obj,
+      radiusMm: r,
+      diameterMm: obj.w,
+      center: { x: obj.cx, y: obj.cy },
+      arcPoints: [...pts, pts[0]],
+      arcLengthMm: Math.PI * obj.w,
+      sweepDeg: 360,
+      perimeterMm: Math.PI * obj.w,
+      areaMm2: Math.PI * r * r,
+      anchor: { x: wx, y: wy },
+    };
+  }
+
+  // Re-locate closest segment in cleaned pts
+  let bestIdx = 0, minSegD = Infinity;
+  for (let i = 0; i < segCount; i++) {
+    const d = distToSegment(wx, wy, pts[i].x, pts[i].y, pts[(i + 1) % n].x, pts[(i + 1) % n].y);
+    if (d < minSegD) { minSegD = d; bestIdx = i; }
+  }
+
+  const segDir = (i) => {
+    const a = pts[i], b = pts[(i + 1) % n];
+    return Math.atan2(b.y - a.y, b.x - a.x);
+  };
+  const segLen = (i) => dist(pts[i], pts[(i + 1) % n]);
+
+  const baseDir = segDir(bestIdx);
+  const baseLen = segLen(bestIdx);
+
+  // Check neighbor turns at start and end of bestIdx
+  const prevIdx = sp.closed ? (bestIdx - 1 + segCount) % segCount : (bestIdx > 0 ? bestIdx - 1 : -1);
+  const nextIdx = sp.closed ? (bestIdx + 1) % segCount : (bestIdx + 1 < segCount ? bestIdx + 1 : -1);
+
+  const turnPrev = prevIdx >= 0 ? normAngleDiff(segDir(prevIdx), baseDir) : 0;
+  const turnNext = nextIdx >= 0 ? normAngleDiff(baseDir, segDir(nextIdx)) : 0;
+
+  const CURVE_MIN_RAD = 1.2 * DEG2RAD;
+  const CURVE_MAX_RAD = 38 * DEG2RAD;
+
+  const isSmoothTurn = (turn) => Math.abs(turn) >= CURVE_MIN_RAD && Math.abs(turn) <= CURVE_MAX_RAD;
+  const looksCurved = (isSmoothTurn(turnPrev) || isSmoothTurn(turnNext)) &&
+    !(prevIdx >= 0 && nextIdx >= 0 && Math.abs(turnPrev) < CURVE_MIN_RAD && Math.abs(turnNext) < CURVE_MIN_RAD);
+
+  // Also ensure a long straight side of a rounded rect (e.g. length >> curve step) isn't misclassified as part of the corner arc
+  const neighborMinLen = Math.min(
+    prevIdx >= 0 ? segLen(prevIdx) : Infinity,
+    nextIdx >= 0 ? segLen(nextIdx) : Infinity
+  );
+  const isLongStraightAdjacentToFillet = isFinite(neighborMinLen) && baseLen > neighborMinLen * 2.5;
+
+  if (looksCurved && !isLongStraightAdjacentToFillet) {
+    // Determine dominant turn sign
+    const sign = Math.abs(turnNext) >= Math.abs(turnPrev)
+      ? Math.sign(turnNext || turnPrev)
+      : Math.sign(turnPrev);
+
+    const runIndices = [bestIdx];
+    const visited = new Set([bestIdx]);
+
+    // Walk backward along smooth same-sign curvature
+    let cur = bestIdx;
+    while (runIndices.length < segCount) {
+      const pIdx = sp.closed ? (cur - 1 + segCount) % segCount : (cur - 1);
+      if (pIdx < 0 || visited.has(pIdx)) break;
+      const tr = normAngleDiff(segDir(pIdx), segDir(cur));
+      const lenRatio = segLen(pIdx) / Math.max(1e-4, segLen(cur));
+      if (!isSmoothTurn(tr) || Math.sign(tr) !== sign || lenRatio > 2.4 || lenRatio < 0.4) break;
+      visited.add(pIdx);
+      runIndices.unshift(pIdx);
+      cur = pIdx;
+    }
+
+    // Walk forward along smooth same-sign curvature
+    cur = bestIdx;
+    while (runIndices.length < segCount) {
+      const nIdx = sp.closed ? (cur + 1) % segCount : (cur + 1);
+      if (nIdx >= segCount || visited.has(nIdx)) break;
+      const tr = normAngleDiff(segDir(cur), segDir(nIdx));
+      const lenRatio = segLen(nIdx) / Math.max(1e-4, segLen(cur));
+      if (!isSmoothTurn(tr) || Math.sign(tr) !== sign || lenRatio > 2.4 || lenRatio < 0.4) break;
+      visited.add(nIdx);
+      runIndices.push(nIdx);
+      cur = nIdx;
+    }
+
+    if (runIndices.length >= 2) {
+      const arcPoints = [pts[runIndices[0]]];
+      let arcLengthMm = 0;
+      let sweepRad = 0;
+      for (let k = 0; k < runIndices.length; k++) {
+        const idx = runIndices[k];
+        const nextPt = pts[(idx + 1) % n];
+        arcLengthMm += dist(arcPoints[arcPoints.length - 1], nextPt);
+        arcPoints.push(nextPt);
+        if (k > 0) {
+          sweepRad += Math.abs(normAngleDiff(segDir(runIndices[k - 1]), segDir(idx)));
+        }
+      }
+
+      const pA = arcPoints[0];
+      const pM = arcPoints[Math.floor(arcPoints.length / 2)];
+      const pB = arcPoints[arcPoints.length - 1];
+      const circle = fitCircle3Points(pA, pM, pB);
+
+      if (circle) {
+        const fullLoop = runIndices.length === segCount && sp.closed;
+        return {
+          kind: 'arc',
+          obj,
+          radiusMm: circle.r,
+          diameterMm: circle.r * 2,
+          center: { x: circle.cx, y: circle.cy },
+          arcPoints,
+          arcLengthMm,
+          sweepDeg: fullLoop ? 360 : (sweepRad * RAD2DEG),
+          perimeterMm,
+          areaMm2,
+          anchor: pM,
+        };
+      }
+    }
+  }
+
+  // Straight edge: merge collinear contiguous segments (< 1.2 deg deviation)
+  let startIdx = bestIdx;
+  let endIdx = bestIdx;
+  const visited = new Set([bestIdx]);
+
+  while (true) {
+    const pIdx = sp.closed ? (startIdx - 1 + segCount) % segCount : (startIdx - 1);
+    if (pIdx < 0 || visited.has(pIdx)) break;
+    if (Math.abs(normAngleDiff(segDir(pIdx), baseDir)) > CURVE_MIN_RAD) break;
+    visited.add(pIdx);
+    startIdx = pIdx;
+  }
+  while (true) {
+    const nIdx = sp.closed ? (endIdx + 1) % segCount : (endIdx + 1);
+    if (nIdx >= segCount || visited.has(nIdx)) break;
+    if (Math.abs(normAngleDiff(segDir(nIdx), baseDir)) > CURVE_MIN_RAD) break;
+    visited.add(nIdx);
+    endIdx = nIdx;
+  }
+
+  const p0 = pts[startIdx];
+  const p1 = pts[(endIdx + 1) % n];
+  const lengthMm = dist(p0, p1);
+  const dx = p1.x - p0.x;
+  const dy = p1.y - p0.y;
+  const angleDeg = Math.atan2(dy, dx) * RAD2DEG;
+
+  return {
+    kind: 'edge',
+    obj,
+    p0,
+    p1,
+    lengthMm,
+    dx,
+    dy,
+    angleDeg,
+    perimeterMm,
+    areaMm2,
+    anchor: { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 },
+  };
+}

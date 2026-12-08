@@ -11,7 +11,10 @@ import {
   smoothPolylineChaikin,
   transformWorldToLocal,
   transformLocalToWorld,
+  findNearestSnapPoint,
+  inspectGeometryAtPoint,
 } from './geometry.js';
+import { getLang } from './i18n.js';
 import { buildVectorText } from './font.js';
 import { processRasterImage } from './importers.js';
 
@@ -45,6 +48,12 @@ export class CadCanvas {
     this.draftShape = null;
     this.polyPoints = [];
     this.measureLine = null;
+    this.measureDragMoved = false;
+    this.measureStartScreen = null;
+    this.hoverSnap = null;       // { x, y, kind: 'vertex'|'midpoint'|'center' }
+    this.hoverInspect = null;    // CAD edge/arc inspection result on hover
+    this.pinnedInspect = null;   // Locked inspection result after click
+    this.shiftPressed = false;
 
     // Node Editor state
     this.selectedNode = null; // { objId, spIdx, ptIdx }
@@ -271,11 +280,28 @@ export class CadCanvas {
     return false;
   }
 
+  _constrainAngle(x0, y0, x1, y1, stepDeg = 15) {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-4) return { x: x1, y: y1 };
+    const stepRad = (stepDeg * Math.PI) / 180;
+    const snappedAngle = Math.round(Math.atan2(dy, dx) / stepRad) * stepRad;
+    return {
+      x: x0 + Math.cos(snappedAngle) * len,
+      y: y0 + Math.sin(snappedAngle) * len,
+    };
+  }
+
   _bindEvents() {
     window.addEventListener('resize', () => this.resize());
 
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+      if (e.key === 'Shift') {
+        this.shiftPressed = true;
+        if (this.mode === 'polyline' || this.mode === 'measure') this.render();
+      }
       if (e.code === 'Space' && !this.spacePressed) {
         this.spacePressed = true;
         this.canvas.style.cursor = 'grab';
@@ -286,6 +312,9 @@ export class CadCanvas {
         } else {
           this.draftShape = null;
           this.measureLine = null;
+          this.hoverInspect = null;
+          this.pinnedInspect = null;
+          this.hoverSnap = null;
           this.mode = null;
           store.state.editor.tool = 'select';
           store.notify('tool');
@@ -298,6 +327,10 @@ export class CadCanvas {
     });
 
     window.addEventListener('keyup', (e) => {
+      if (e.key === 'Shift') {
+        this.shiftPressed = false;
+        if (this.mode === 'polyline' || this.mode === 'measure') this.render();
+      }
       if (e.code === 'Space') {
         this.spacePressed = false;
         this.canvas.style.cursor = 'default';
@@ -403,10 +436,15 @@ export class CadCanvas {
         return;
       }
 
-      // Measure tool
+      // Measure tool: click inspects edge/curved corner (radius/length/perimeter), drag measures point-to-point with snap & Shift angle lock
       if (tool === 'measure') {
+        const snapRad = 11 / this.zoom;
+        const snapPt = e.altKey ? null : findNearestSnapPoint(wRaw.x, wRaw.y, store.state.objects, store.state.layers, snapRad);
+        const startPt = snapPt ? { x: snapPt.x, y: snapPt.y } : wRaw;
         this.mode = 'measure';
-        this.measureLine = { x0: wRaw.x, y0: wRaw.y, x1: wRaw.x, y1: wRaw.y };
+        this.measureDragMoved = false;
+        this.measureStartScreen = { x: sx, y: sy };
+        this.measureLine = { x0: startPt.x, y0: startPt.y, x1: startPt.x, y1: startPt.y, shiftLocked: false };
         this.render();
         return;
       }
@@ -417,18 +455,23 @@ export class CadCanvas {
         return;
       }
 
-      // Polyline drawing tool
+      // Polyline drawing tool (supports Shift 15° angle constraint)
       if (tool === 'line') {
         if (this.mode !== 'polyline') {
           this.mode = 'polyline';
           this.polyPoints = [wSnap];
         } else {
+          let nextPt = wSnap;
+          if (e.shiftKey && this.polyPoints.length) {
+            const prev = this.polyPoints[this.polyPoints.length - 1];
+            nextPt = this._constrainAngle(prev.x, prev.y, wRaw.x, wRaw.y, 15);
+          }
           // Close if clicking near first vertex
-          if (this.polyPoints.length >= 3 && Math.hypot(wSnap.x - this.polyPoints[0].x, wSnap.y - this.polyPoints[0].y) < 6 / this.zoom) {
+          if (this.polyPoints.length >= 3 && Math.hypot(nextPt.x - this.polyPoints[0].x, nextPt.y - this.polyPoints[0].y) < 6 / this.zoom) {
             this._finishPolyline(true);
             return;
           }
-          this.polyPoints.push(wSnap);
+          this.polyPoints.push(nextPt);
         }
         this.render();
         return;
@@ -525,6 +568,17 @@ export class CadCanvas {
         if (store.state.editor.tool === 'select' && !this.spacePressed) {
           const h = this._hitHandle(sx, sy);
           this.canvas.style.cursor = h ? h.cursor : 'default';
+        } else if (store.state.editor.tool === 'measure' && !this.spacePressed) {
+          this.canvas.style.cursor = 'crosshair';
+          const snapRad = 11 / this.zoom;
+          this.hoverSnap = e.altKey ? null : findNearestSnapPoint(wRaw.x, wRaw.y, store.state.objects, store.state.layers, snapRad);
+          const tolMm = Math.max(1.5, 9 / this.zoom);
+          this.hoverInspect = inspectGeometryAtPoint(wRaw.x, wRaw.y, store.state.objects, store.state.layers, tolMm);
+          this.render();
+        } else if (this.hoverSnap || this.hoverInspect) {
+          this.hoverSnap = null;
+          this.hoverInspect = null;
+          this.render();
         }
         return;
       }
@@ -537,8 +591,21 @@ export class CadCanvas {
       }
 
       if (this.mode === 'measure') {
-        this.measureLine.x1 = wRaw.x;
-        this.measureLine.y1 = wRaw.y;
+        if (this.measureStartScreen && Math.hypot(sx - this.measureStartScreen.x, sy - this.measureStartScreen.y) > 4) {
+          this.measureDragMoved = true;
+          this.pinnedInspect = null;
+        }
+        const snapRad = 11 / this.zoom;
+        this.hoverSnap = e.altKey ? null : findNearestSnapPoint(wRaw.x, wRaw.y, store.state.objects, store.state.layers, snapRad);
+        let target = this.hoverSnap ? { x: this.hoverSnap.x, y: this.hoverSnap.y } : wRaw;
+        if (e.shiftKey || this.shiftPressed) {
+          target = this._constrainAngle(this.measureLine.x0, this.measureLine.y0, target.x, target.y, 15);
+          this.measureLine.shiftLocked = true;
+        } else {
+          this.measureLine.shiftLocked = false;
+        }
+        this.measureLine.x1 = target.x;
+        this.measureLine.y1 = target.y;
         this.render();
         return;
       }
@@ -680,6 +747,15 @@ export class CadCanvas {
 
       if (this.mode === 'pan') {
         this.canvas.style.cursor = this.spacePressed ? 'grab' : 'default';
+      } else if (this.mode === 'measure') {
+        if (!this.measureDragMoved) {
+          // Pure click in Measure tool: pin/lock the hovered edge or curved corner inspection!
+          this.measureLine = null;
+          const tolMm = Math.max(1.5, 9 / this.zoom);
+          this.pinnedInspect = inspectGeometryAtPoint(
+            this.curWorld.x, this.curWorld.y, store.state.objects, store.state.layers, tolMm
+          );
+        }
       } else if (this.mode === 'drag-node' && this.draggingNode) {
         this._recomputePathBounds(this.draggingNode.obj);
         this.draggingNode = null;
@@ -896,9 +972,14 @@ export class CadCanvas {
       ctx.restore();
     }
 
-    // Active Polyline Preview
+    // Active Polyline Preview (with Shift 15° angle constraint & live mm readout)
     if (this.mode === 'polyline' && this.polyPoints.length) {
       const layer = layers[editor.activeLayerId] || layers.C00;
+      const lastPt = this.polyPoints[this.polyPoints.length - 1];
+      let nextW = { x: this.snap(this.curWorld.x), y: this.snap(this.curWorld.y) };
+      if (this.shiftPressed) {
+        nextW = this._constrainAngle(lastPt.x, lastPt.y, this.curWorld.x, this.curWorld.y, 15);
+      }
       ctx.save();
       ctx.strokeStyle = layer.color;
       ctx.lineWidth = 1.8;
@@ -909,9 +990,26 @@ export class CadCanvas {
         const pi = this.worldToScreen(this.polyPoints[i].x, this.polyPoints[i].y);
         ctx.lineTo(pi.x, pi.y);
       }
-      const cur = this.worldToScreen(this.snap(this.curWorld.x), this.snap(this.curWorld.y));
+      const cur = this.worldToScreen(nextW.x, nextW.y);
       ctx.lineTo(cur.x, cur.y);
       ctx.stroke();
+
+      // Live segment length & angle tag while drawing
+      const segD = Math.hypot(nextW.x - lastPt.x, nextW.y - lastPt.y);
+      if (segD > 0.2) {
+        const segAng = (Math.atan2(nextW.y - lastPt.y, nextW.x - lastPt.x) * 180) / Math.PI;
+        const lbl = `${segD.toFixed(1)} mm · ${segAng.toFixed(0)}°${this.shiftPressed ? ' [Shift]' : ''}`;
+        ctx.font = '11px monospace';
+        const tw = ctx.measureText(lbl).width + 10;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+        ctx.fillRect(cur.x + 10, cur.y - 22, tw, 18);
+        ctx.strokeStyle = this.shiftPressed ? '#fbbf24' : '#38bdf8';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cur.x + 10, cur.y - 22, tw, 18);
+        ctx.fillStyle = this.shiftPressed ? '#fbbf24' : '#e2e8f0';
+        ctx.textAlign = 'left';
+        ctx.fillText(lbl, cur.x + 15, cur.y - 9);
+      }
       ctx.restore();
     }
 
@@ -1012,9 +1110,17 @@ export class CadCanvas {
       ctx.restore();
     }
 
-    // Measure Tool Overlay
-    if (this.measureLine) {
-      const { x0, y0, x1, y1 } = this.measureLine;
+    // CAD Geometry Inspector Overlay (Edge Length / Curved Corner Radius / Perimeter / Area)
+    const activeInspect = (editor.tool === 'measure' && !this.measureLine)
+      ? (this.hoverInspect || this.pinnedInspect)
+      : this.pinnedInspect;
+    if (activeInspect) {
+      this._renderInspectOverlay(ctx, activeInspect);
+    }
+
+    // Measure Tool Point-to-Point Ruler Overlay (with Snap & Shift 15° indicator)
+    if (this.measureLine && Math.hypot(this.measureLine.x1 - this.measureLine.x0, this.measureLine.y1 - this.measureLine.y0) > 0.05) {
+      const { x0, y0, x1, y1, shiftLocked } = this.measureLine;
       const p0 = this.worldToScreen(x0, y0);
       const p1 = this.worldToScreen(x1, y1);
       const d = Math.hypot(x1 - x0, y1 - y0);
@@ -1025,17 +1131,54 @@ export class CadCanvas {
       ctx.beginPath();
       ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y);
       ctx.stroke();
-      const label = `${d.toFixed(2)} mm  (ΔX ${(x1 - x0).toFixed(1)}, ΔY ${(y1 - y0).toFixed(1)}, ${ang.toFixed(1)}°)`;
-      const mx = (p0.x + p1.x) / 2, my = (p0.y + p1.y) / 2 - 12;
-      ctx.font = '12px monospace';
-      const tw = ctx.measureText(label).width + 12;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+
+      // Endpoint ticks
+      for (const ep of [p0, p1]) {
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(ep.x, ep.y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const label = `${d.toFixed(2)} mm  (ΔX ${(x1 - x0).toFixed(1)}, ΔY ${(y1 - y0).toFixed(1)}, ${ang.toFixed(1)}°)${shiftLocked ? ' [15°]' : ''}`;
+      const mx = (p0.x + p1.x) / 2, my = (p0.y + p1.y) / 2 - 14;
+      ctx.font = 'bold 11px monospace';
+      const tw = ctx.measureText(label).width + 14;
+      ctx.fillStyle = 'rgba(11, 15, 23, 0.94)';
       ctx.fillRect(mx - tw / 2, my - 13, tw, 20);
       ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.2;
       ctx.strokeRect(mx - tw / 2, my - 13, tw, 20);
       ctx.fillStyle = '#fbbf24';
       ctx.textAlign = 'center';
       ctx.fillText(label, mx, my + 1);
+      ctx.restore();
+    }
+
+    // Magnetic Snap Indicator (Vertex / Midpoint / Center)
+    if (this.hoverSnap && editor.tool === 'measure') {
+      const sp = this.worldToScreen(this.hoverSnap.x, this.hoverSnap.y);
+      ctx.save();
+      ctx.lineWidth = 1.8;
+      if (this.hoverSnap.kind === 'vertex') {
+        ctx.strokeStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 6, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (this.hoverSnap.kind === 'midpoint') {
+        ctx.strokeStyle = '#22c55e';
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y - 6); ctx.lineTo(sp.x + 6, sp.y);
+        ctx.lineTo(sp.x, sp.y + 6); ctx.lineTo(sp.x - 6, sp.y);
+        ctx.closePath();
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = '#f97316';
+        ctx.beginPath();
+        ctx.moveTo(sp.x - 6, sp.y); ctx.lineTo(sp.x + 6, sp.y);
+        ctx.moveTo(sp.x, sp.y - 6); ctx.lineTo(sp.x, sp.y + 6);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -1084,6 +1227,106 @@ export class CadCanvas {
 
     // Draw Top & Left Millimeter Rulers
     this._renderRulers(ctx, w, h, machine);
+  }
+
+  _renderInspectOverlay(ctx, info) {
+    const isEn = getLang() === 'en';
+    ctx.save();
+
+    const lines = [];
+    if (info.kind === 'arc') {
+      // Highlight curved corner / arc in bright orange + radius line to center
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      const pts = info.arcPoints || [];
+      if (pts.length >= 2) {
+        const s0 = this.worldToScreen(pts[0].x, pts[0].y);
+        ctx.moveTo(s0.x, s0.y);
+        for (let i = 1; i < pts.length; i++) {
+          const si = this.worldToScreen(pts[i].x, pts[i].y);
+          ctx.lineTo(si.x, si.y);
+        }
+        ctx.stroke();
+      }
+      if (info.center && info.anchor) {
+        const sc = this.worldToScreen(info.center.x, info.center.y);
+        const sa = this.worldToScreen(info.anchor.x, info.anchor.y);
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.8)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(sc.x, sc.y);
+        ctx.lineTo(sa.x, sa.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Center cross
+        ctx.beginPath();
+        ctx.moveTo(sc.x - 5, sc.y); ctx.lineTo(sc.x + 5, sc.y);
+        ctx.moveTo(sc.x, sc.y - 5); ctx.lineTo(sc.x, sc.y + 5);
+        ctx.stroke();
+      }
+
+      lines.push(isEn
+        ? `Radius R: ${info.radiusMm.toFixed(2)} mm  |  Ø: ${info.diameterMm.toFixed(2)} mm`
+        : `Raza R: ${info.radiusMm.toFixed(2)} mm  |  Ø: ${info.diameterMm.toFixed(2)} mm`);
+      lines.push(isEn
+        ? `Arc: ${info.arcLengthMm.toFixed(2)} mm  (${info.sweepDeg.toFixed(1)}°)`
+        : `Lungime arc: ${info.arcLengthMm.toFixed(2)} mm  (${info.sweepDeg.toFixed(1)}°)`);
+    } else {
+      // Highlight straight edge in bright cyan
+      const s0 = this.worldToScreen(info.p0.x, info.p0.y);
+      const s1 = this.worldToScreen(info.p1.x, info.p1.y);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(s0.x, s0.y);
+      ctx.lineTo(s1.x, s1.y);
+      ctx.stroke();
+      for (const ep of [s0, s1]) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(ep.x, ep.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      lines.push(isEn
+        ? `Edge: ${info.lengthMm.toFixed(2)} mm  (${info.angleDeg.toFixed(1)}°)`
+        : `Latura: ${info.lengthMm.toFixed(2)} mm  (${info.angleDeg.toFixed(1)}°)`);
+      lines.push(`ΔX: ${Math.abs(info.dx).toFixed(2)} mm  |  ΔY: ${Math.abs(info.dy).toFixed(2)} mm`);
+    }
+
+    const perimCm = (info.perimeterMm / 10).toFixed(2);
+    const areaPart = info.areaMm2 > 0.1
+      ? `  |  ${isEn ? 'Area' : 'Arie'}: ${(info.areaMm2 / 100).toFixed(2)} cm²`
+      : '';
+    lines.push(`${isEn ? 'Perimeter' : 'Perimetru'}: ${info.perimeterMm.toFixed(1)} mm (${perimCm} cm)${areaPart}`);
+
+    // Draw clean HUD card near anchor (clamped inside canvas bounds)
+    const anc = this.worldToScreen(info.anchor.x, info.anchor.y);
+    ctx.font = 'bold 11px monospace';
+    const maxW = Math.max(...lines.map(l => ctx.measureText(l).width));
+    const boxW = maxW + 18;
+    const lineH = 16;
+    const boxH = lines.length * lineH + 12;
+
+    let bx = anc.x - boxW / 2;
+    let by = anc.y - boxH - 14;
+    if (by < RULER_SIZE + 6) by = anc.y + 16;
+    bx = Math.max(RULER_SIZE + 6, Math.min(this.viewW - boxW - 8, bx));
+
+    const borderCol = info.kind === 'arc' ? '#f97316' : '#38bdf8';
+    ctx.fillStyle = 'rgba(11, 15, 23, 0.94)';
+    ctx.fillRect(bx, by, boxW, boxH);
+    ctx.strokeStyle = borderCol;
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(bx, by, boxW, boxH);
+
+    ctx.textAlign = 'left';
+    lines.forEach((line, idx) => {
+      ctx.fillStyle = idx === 0 ? borderCol : '#e2e8f0';
+      ctx.fillText(line, bx + 9, by + 16 + idx * lineH);
+    });
+    ctx.restore();
   }
 
   _renderObject(ctx, obj, layer, isSelected) {

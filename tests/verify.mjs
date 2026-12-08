@@ -17,6 +17,8 @@ import {
   convertObjectToEditablePath,
   smoothPolylineChaikin,
   testMarqueeSelection,
+  findNearestSnapPoint,
+  inspectGeometryAtPoint,
 } from '../src/geometry.js';
 import { importDXF, importGcode, importLightBurn } from '../src/importers.js';
 import { generateGcode, generateFrameGcode } from '../src/cam.js';
@@ -250,7 +252,22 @@ assert.ok(getMaterialDisplay(MATERIAL_PRESETS[0]).name.includes('Natural Leather
 setLang('ro');
 assert.equal(t('tb_sim'), '▶ Simulare');
 
-console.log('15. Verificare fisiere HTML, CSS & Launcher...');
+console.log('15. Verificare Rigla CAD (lungime latura, raza colt curbat, perimetru, snap la noduri)...');
+const rrObj = { id: 'rr1', type: 'rect', layerId: 'C02', cx: 100, cy: 100, w: 120, h: 80, rx: 10, rotation: 0 };
+// Straight top edge (at y = 140, x = 100) -> straight segment length = 120 - 2*10 = 100mm
+const edgeHit = inspectGeometryAtPoint(100, 140, [rrObj], state.layers, 3);
+assert.ok(edgeHit && edgeHit.kind === 'edge', 'Top straight side should be detected as straight edge');
+assert.ok(Math.abs(edgeHit.lengthMm - 100) < 0.2, `Expected 100mm straight side, got ${edgeHit.lengthMm}`);
+// Rounded top-right corner (center = (150, 130), radius = 10 -> point at 45deg = (157.07, 137.07))
+const arcHit = inspectGeometryAtPoint(157.07, 137.07, [rrObj], state.layers, 3);
+assert.ok(arcHit && arcHit.kind === 'arc', 'Rounded corner should be detected as arc');
+assert.ok(Math.abs(arcHit.radiusMm - 10) < 0.15, `Expected R=10mm corner radius, got ${arcHit.radiusMm}`);
+assert.ok(arcHit.perimeterMm > 380 && arcHit.perimeterMm < 385, `Expected ~382.8mm perimeter, got ${arcHit.perimeterMm}`);
+// Vertex/center snap check
+const snapCenter = findNearestSnapPoint(101, 100.5, [rrObj], state.layers, 4);
+assert.ok(snapCenter && snapCenter.kind === 'center' && snapCenter.x === 100 && snapCenter.y === 100);
+
+console.log('16. Verificare fisiere HTML, CSS & Launcher...');
 assert.ok(fs.existsSync(path.join(root, 'index.html')));
 assert.ok(fs.existsSync(path.join(root, 'styles.css')));
 assert.ok(fs.existsSync(path.join(root, 'server.js')));
