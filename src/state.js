@@ -1,4 +1,4 @@
-// Central state management for LaserBurn Studio
+// Central state management for BurnStitch
 
 export const LAYER_PALETTE = [
   { id: 'C00', name: 'C00 Negru',    color: '#e6edf3', defaultMode: 'line', speed: 600,  power: 80 },
@@ -369,7 +369,7 @@ class Store {
   serializeProject() {
     return JSON.stringify({
       version: 1,
-      app: 'LaserBrodery',
+      app: 'BurnStitch',
       projectName: this.state.projectName,
       appMode: this.state.appMode,
       embroidery: this.state.embroidery,

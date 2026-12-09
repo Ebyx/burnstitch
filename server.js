@@ -64,7 +64,7 @@ const server = http.createServer((req, res) => {
         }
         const rawName = String(req.headers['x-filename'] || 'broderie.jef');
         const safeName = rawName.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/_jef$/i, '') + '.jef';
-        const outDir = path.join(os.tmpdir(), 'LaserBurn_Elna');
+        const outDir = path.join(os.tmpdir(), 'BurnStitch_Elna');
         fs.mkdirSync(outDir, { recursive: true });
         const outPath = path.join(outDir, safeName);
         fs.writeFileSync(outPath, body);
@@ -117,7 +117,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, '127.0.0.1', () => {
   const url = `http://localhost:${PORT}`;
-  console.log(`LaserBrodery ruleaza la ${url}`);
+  console.log(`BurnStitch ruleaza la ${url}`);
   console.log('Deschide adresa in Google Chrome sau Microsoft Edge pentru conectare USB GRBL & Elna EmbroideryEditor.');
   console.log('Apasa Ctrl+C pentru a opri serverul.');
 

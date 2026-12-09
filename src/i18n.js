@@ -1,4 +1,4 @@
-// Bilingual Internationalization Module (Romanian / English) for LaserBurn Studio
+// Bilingual Internationalization Module (Romanian / English) for BurnStitch
 
 const LANG_KEY = 'laserburn_lang_v1';
 

@@ -1,4 +1,4 @@
-// Smart Quality & Safety Advisor for LaserBrodery (Elna eXpressive 830L & Mecpow X5 Pro 30W/33W)
+// Smart Quality & Safety Advisor for BurnStitch (Elna eXpressive 830L & Mecpow X5 Pro 30W/33W)
 // Analyzes live design + layer parameters, warns about undesirable outcomes, and offers 1-click ideal fixes.
 
 import { getCombinedBounds, getObjectBounds } from './geometry.js';

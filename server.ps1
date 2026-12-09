@@ -38,7 +38,7 @@ function Find-EmbroideryEditor {
 $Listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
 $Listener.Start()
 
-Write-Host "LaserBrodery ruleaza la $Url (Windows PowerShell — fara instalari)" -ForegroundColor Cyan
+Write-Host "BurnStitch ruleaza la $Url (Windows PowerShell — fara instalari)" -ForegroundColor Cyan
 Write-Host "Deschide adresa in Google Chrome sau Microsoft Edge pentru conectare USB GRBL & Elna EmbroideryEditor." -ForegroundColor Gray
 Write-Host "Apasa Ctrl+C pentru a opri serverul." -ForegroundColor Yellow
 
@@ -120,7 +120,7 @@ try {
                 }
                 $RawName = if ($Headers.ContainsKey("x-filename")) { $Headers["x-filename"] } else { "broderie.jef" }
                 $SafeName = (($RawName -replace '[^a-zA-Z0-9_-]', '_') -replace '_jef$', '') + ".jef"
-                $OutDir = Join-Path ([System.IO.Path]::GetTempPath()) "LaserBurn_Elna"
+                $OutDir = Join-Path ([System.IO.Path]::GetTempPath()) "BurnStitch_Elna"
                 if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out-Null }
                 $OutPath = Join-Path $OutDir $SafeName
                 [System.IO.File]::WriteAllBytes($OutPath, $BodyMem.ToArray())

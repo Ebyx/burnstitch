@@ -57,7 +57,7 @@ export class GrblController {
 
   async connect(baudRate = 115200) {
     if (!GrblController.isSupported()) {
-      throw new Error('Web Serial API nu este disponibil. Deschide LaserBurn Studio in Google Chrome sau Microsoft Edge (pe http://localhost).');
+      throw new Error('Web Serial API nu este disponibil. Deschide BurnStitch in Google Chrome sau Microsoft Edge (pe http://localhost).');
     }
 
     this.port = await navigator.serial.requestPort();

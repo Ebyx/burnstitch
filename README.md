@@ -1,8 +1,8 @@
-# LaserBrodery
+# BurnStitch
 
 Software CAD/CAM pentru gravare/tăiere cu laser **GRBL 1.1** (**Mecpow X5 Pro 30W/33W**) și digitizare de broderie (**Elna eXpressive 830L** — `.JEF` / `.DST` + integrare *EmbroideryEditor*).
 
-🌐 **Acces direct din browser (GitHub Pages):** `https://ebyx.github.io/laserburn-studio/` *(după activarea Pages în Settings → Pages → Branch: `main` / `/ (root)`)*
+🌐 **Acces direct din browser (GitHub Pages):** `https://ebyx.github.io/burnstitch/`
 
 ## Pornire locală (fără instalări)
 

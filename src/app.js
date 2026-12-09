@@ -1,4 +1,4 @@
-// Main Application Controller for LaserBurn Studio (Mecpow X5 Pro 30W/33W Edition)
+// Main Application Controller for BurnStitch (Mecpow X5 Pro 30W/33W & Elna eXpressive 830L)
 import { store, LAYER_PALETTE, MATERIAL_PRESETS, genId } from './state.js';
 import {
   getObjectBounds,
@@ -2891,7 +2891,7 @@ function bindAllActions() {
 function loadStarterDemo() {
   const cx = store.state.machine.bedWidth / 2;
   const cy = store.state.machine.bedHeight / 2;
-  const builtText = buildVectorText('LASERBRODERY', 14);
+  const builtText = buildVectorText('BURNSTITCH', 14);
 
   // Mecpow X5 Pro 30W friendly starter layer values
   store.state.layers.C03.order = 0;
@@ -2931,7 +2931,7 @@ function loadStarterDemo() {
       type: 'text',
       name: 'Text Gravare (C00)',
       layerId: 'C00',
-      text: 'LASERBRODERY',
+      text: 'BURNSTITCH',
       fontSize: 14,
       cx: cx + 12, cy,
       w: builtText.width, h: builtText.height,
@@ -2985,4 +2985,4 @@ applyUiLayout();
 applyLanguage();
 setAppMode(store.state.appMode || 'laser', true);
 
-appendConsole('sys', 'LaserBrodery pregatit (Mecpow X5 Pro 30W/33W & Elna eXpressive 830L). Apasa Tab pentru a ascunde/afisa panoul dreapta.');
+appendConsole('sys', 'BurnStitch pregatit (Mecpow X5 Pro 30W/33W & Elna eXpressive 830L). Apasa Tab pentru a ascunde/afisa panoul dreapta.');
