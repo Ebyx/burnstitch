@@ -2557,6 +2557,7 @@ function bindAllActions() {
     $('ms-origin').value = m.originCorner;
     $('ms-smax').value = m.sMax;
     $('ms-lasermode').value = m.laserMode;
+    $('ms-aircmd').value = m.airAssistCmd || 'M7';
     $('ms-travel').value = m.travelSpeed;
     $('ms-frame-power').value = m.framePower;
     $('ms-frame-speed').value = m.frameSpeed;
@@ -2576,6 +2577,7 @@ function bindAllActions() {
     $('ms-origin').value = 'bottom-left';
     $('ms-smax').value = 1000;
     $('ms-lasermode').value = 'M4';
+    $('ms-aircmd').value = 'M7';
     $('ms-travel').value = 8000;
     $('ms-frame-power').value = 1.0;
     $('ms-frame-speed').value = 3000;
@@ -2590,6 +2592,7 @@ function bindAllActions() {
     m.originCorner = $('ms-origin').value;
     m.sMax = Math.max(100, Number($('ms-smax').value) || 1000);
     m.laserMode = $('ms-lasermode').value;
+    m.airAssistCmd = $('ms-aircmd').value === 'M8' ? 'M8' : 'M7';
     m.travelSpeed = Math.max(500, Number($('ms-travel').value) || 8000);
     m.framePower = Math.max(0, Math.min(10, Number($('ms-frame-power').value) || 1.0));
     m.frameSpeed = Math.max(200, Number($('ms-frame-speed').value) || 3000);

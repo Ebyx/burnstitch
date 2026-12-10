@@ -112,6 +112,14 @@ assert.ok(frameBox.length >= 7 && frameHull.length >= 7, 'Framing G-code should 
 console.log('7. Verificare profil Mecpow X5 Pro 30W & Piele naturala/sintetica PU...');
 assert.equal(state.machine.bedWidth, 600);
 assert.equal(state.machine.bedHeight, 600);
+assert.equal(state.machine.airAssistCmd, 'M7', 'Mecpow X5 Pro should default to M7 Air Assist');
+state.layers.C02.airAssist = true;
+const gcM7 = generateGcode(state).gcode;
+assert.ok(gcM7.includes('\nM7\n'), 'G-code must emit M7 when airAssistCmd is M7');
+state.machine.airAssistCmd = 'M8';
+const gcM8 = generateGcode(state).gcode;
+assert.ok(gcM8.includes('\nM8\n'), 'G-code must emit M8 when airAssistCmd is switched to M8');
+state.machine.airAssistCmd = 'M7';
 assert.ok(MATERIAL_PRESETS.some(m => m.id.startsWith('nat-leather')), 'Natural leather presets missing');
 assert.ok(MATERIAL_PRESETS.some(m => m.id.startsWith('pu-leather')), 'Synthetic PU leather presets missing');
 

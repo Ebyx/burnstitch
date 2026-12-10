@@ -79,6 +79,7 @@ export function generateGcode(state, { onlySelected = false, alignTransform = nu
   const mapPt = makeCoordMapper(bounds, machine, job, alignTransform);
   const sMax = Math.max(1, Number(machine.sMax) || 1000);
   const laserOnCmd = machine.laserMode === 'M3' ? 'M3' : 'M4';
+  const airOnCmd = machine.airAssistCmd === 'M8' ? 'M8' : 'M7';
   const travelSpeed = Math.max(100, Number(machine.travelSpeed) || 4000);
 
   const lines = [];
@@ -183,7 +184,7 @@ export function generateGcode(state, { onlySelected = false, alignTransform = nu
 
     lines.push('');
     lines.push(`; === Layer ${layer.id}: ${layer.name} (${layer.mode.toUpperCase()}) F${feed} S${maxS} x${passes} ===`);
-    if (layer.airAssist) lines.push('M8');
+    if (layer.airAssist) lines.push(airOnCmd);
 
     const vectorObjs = layerObjs.filter(o => o.type !== 'image');
     const imageObjs = layerObjs.filter(o => o.type === 'image');

@@ -297,7 +297,7 @@
               </div>
 
               <div class="le-footer">
-                <label class="chk-row"><input type="checkbox" id="le-air" /> <span data-i18n="le_air">Air Assist (M8/M9)</span></label>
+                <label class="chk-row"><input type="checkbox" id="le-air" /> <span data-i18n="le_air">Air Assist (M7/M8)</span></label>
                 <label class="chk-row"><span data-i18n="le_zstep">Z/pas</span> <input type="number" id="le-zstep" step="0.2" class="tiny-input" /> mm</label>
               </div>
               </div>
@@ -645,6 +645,8 @@
               <button class="mini-btn" data-cmd="$#">$#</button>
               <button class="mini-btn" data-cmd="$H">$H</button>
               <button class="mini-btn" data-cmd="$X">$X</button>
+              <button class="mini-btn" data-cmd="M7" title="Porneste Air Assist (M7)">M7 Air</button>
+              <button class="mini-btn" data-cmd="M9" title="Opreste Air Assist (M9)">M9 Off</button>
               <button class="mini-btn danger" id="btn-soft-reset" title="Ctrl+X Reset">Reset</button>
               <button class="mini-btn" id="btn-clear-console" data-i18n="con_clear">Curata</button>
             </div>
@@ -736,6 +738,12 @@
             <option value="115200">115200 (GRBL 1.1 Standard)</option>
             <option value="250000">250000</option>
             <option value="57600">57600</option>
+          </select>
+        </label>
+        <label><span>Air Assist (G-code)</span>
+          <select id="ms-aircmd">
+            <option value="M7">M7 — Mecpow X5 Pro (Mist / Air)</option>
+            <option value="M8">M8 — Standard GRBL (Flood)</option>
           </select>
         </label>
         <label class="span-2"><span data-i18n="mod_start_gc">G-code Pornire</span> <textarea id="ms-start-gcode" rows="2"></textarea></label>

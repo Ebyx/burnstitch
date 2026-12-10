@@ -89,7 +89,7 @@ export const TRANSLATIONS = {
     le_contrast: 'Contrast',
     le_gamma: 'Gamma',
     le_invert: 'Inverseaza (Negativ)',
-    le_air: 'Air Assist (M8/M9)',
+    le_air: 'Air Assist (M7/M8)',
     le_zstep: 'Z/pas',
     le_del_layer: '🗑 Sterge strat',
 
@@ -360,7 +360,7 @@ export const TRANSLATIONS = {
     le_contrast: 'Contrast',
     le_gamma: 'Gamma',
     le_invert: 'Invert (Negative)',
-    le_air: 'Air Assist (M8/M9)',
+    le_air: 'Air Assist (M7/M8)',
     le_zstep: 'Z/pass',
     le_del_layer: '🗑 Delete layer',
 

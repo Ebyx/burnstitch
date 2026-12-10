@@ -133,6 +133,7 @@ export function createInitialState() {
       originCorner: 'bottom-left', // 'bottom-left' | 'top-left'
       sMax: 1000,          // GRBL $30
       laserMode: 'M4',     // 'M4' (dynamic power) | 'M3' (constant power)
+      airAssistCmd: 'M7',  // 'M7' (Mecpow X5 Pro / Mist) | 'M8' (Standard GRBL / Flood)
       travelSpeed: 8000,   // mm/min (for time estimation)
       framePower: 1.0,     // % (low power for 30W/33W diode framing!)
       frameSpeed: 3000,    // mm/min
