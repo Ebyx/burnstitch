@@ -623,6 +623,16 @@
                 </div>
               </div>
             </div>
+
+            <div class="laser-actions secondary" style="margin-top:4px;">
+              <button id="btn-move-frame-box" class="btn" data-i18n="btn_frame_box">⛶ Frame (Patrat)</button>
+              <button id="btn-move-frame-hull" class="btn" data-i18n="btn_frame_hull">⬠ Frame (Contur)</button>
+            </div>
+            <div class="frame-fire-row" title="Aprinde raza laser la putere mica (1-5%) in timpul operatiunii Frame">
+              <label class="chk-row"><input type="checkbox" id="chk-move-frame-fire" checked /> <span>🔥 Raza Frame</span></label>
+              <input type="range" id="inp-move-frame-power" min="1" max="5" step="0.5" value="2" />
+              <strong id="lbl-move-frame-power">2.0%</strong>
+            </div>
           </div>
 
           <!-- Camera Alignment Tab -->

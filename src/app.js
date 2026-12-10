@@ -2776,44 +2776,49 @@ function bindAllActions() {
 
   $('btn-stop-job').addEventListener('click', () => grbl.stopStream());
 
-  $('btn-frame-box').addEventListener('click', async () => {
+  const runFrame = async (hull) => {
     if (!grbl.connected) return showToast('Conecteaza laserul USB pentru Framing.');
-    const cmds = generateFrameGcode(store.state, { hull: false });
+    const cmds = generateFrameGcode(store.state, { hull });
     if (!cmds.length) return showToast('Nu exista obiecte pe masa.');
     await grbl.streamGcode(cmds);
-  });
+  };
+  $('btn-frame-box').addEventListener('click', () => runFrame(false));
+  $('btn-frame-hull').addEventListener('click', () => runFrame(true));
+  $('btn-move-frame-box')?.addEventListener('click', () => runFrame(false));
+  $('btn-move-frame-hull')?.addEventListener('click', () => runFrame(true));
 
-  $('btn-frame-hull').addEventListener('click', async () => {
-    if (!grbl.connected) return showToast('Conecteaza laserul USB pentru Framing.');
-    const cmds = generateFrameGcode(store.state, { hull: true });
-    if (!cmds.length) return showToast('Nu exista obiecte pe masa.');
-    await grbl.streamGcode(cmds);
-  });
-
-  // Frame Laser Beam Toggle + Power Slider (1% - 5%)
+  // Frame Laser Beam Toggle + Power Slider (1% - 5%) synced across Laser & Move tabs!
   const syncFrameFireUI = () => {
     const pwr = Math.max(1, Math.min(5, Number(store.state.machine.framePower) || 2.0));
+    const on = store.state.machine.frameFire !== false;
     store.state.machine.framePower = pwr;
-    if ($('chk-frame-fire')) $('chk-frame-fire').checked = store.state.machine.frameFire !== false;
-    if ($('inp-frame-power')) {
-      $('inp-frame-power').value = String(pwr);
-      $('inp-frame-power').disabled = store.state.machine.frameFire === false;
-    }
-    if ($('lbl-frame-power')) {
-      $('lbl-frame-power').textContent = store.state.machine.frameFire === false ? 'OFF' : `${pwr.toFixed(1)}%`;
+    for (const [chkId, inpId, lblId] of [
+      ['chk-frame-fire', 'inp-frame-power', 'lbl-frame-power'],
+      ['chk-move-frame-fire', 'inp-move-frame-power', 'lbl-move-frame-power'],
+    ]) {
+      if ($(chkId)) $(chkId).checked = on;
+      if ($(inpId)) {
+        $(inpId).value = String(pwr);
+        $(inpId).disabled = !on;
+      }
+      if ($(lblId)) $(lblId).textContent = on ? `${pwr.toFixed(1)}%` : 'OFF';
     }
   };
   syncFrameFireUI();
-  $('chk-frame-fire')?.addEventListener('change', (e) => {
-    store.state.machine.frameFire = e.target.checked;
-    syncFrameFireUI();
-    store.saveMachineSettings();
-  });
-  $('inp-frame-power')?.addEventListener('input', (e) => {
-    store.state.machine.framePower = Math.max(1, Math.min(5, Number(e.target.value) || 2.0));
-    syncFrameFireUI();
-    store.saveMachineSettings();
-  });
+  for (const chkId of ['chk-frame-fire', 'chk-move-frame-fire']) {
+    $(chkId)?.addEventListener('change', (e) => {
+      store.state.machine.frameFire = e.target.checked;
+      syncFrameFireUI();
+      store.saveMachineSettings();
+    });
+  }
+  for (const inpId of ['inp-frame-power', 'inp-move-frame-power']) {
+    $(inpId)?.addEventListener('input', (e) => {
+      store.state.machine.framePower = Math.max(1, Math.min(5, Number(e.target.value) || 2.0));
+      syncFrameFireUI();
+      store.saveMachineSettings();
+    });
+  }
 
   // Job Origin & LightBurn-style User Origin (Set Origin / Go to Origin / Clear)
   const updateUserOriginUI = () => {
