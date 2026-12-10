@@ -417,7 +417,43 @@ assert.equal(badgePlan.stats.colorCount, 2, 'Tatami fill (C02) + contrasting Sat
 assert.ok(badgePlan.stats.stitchCount > planOnlyA.stats.stitchCount + 150, 'Fill + Satin stroke must generate fill stitches + satin border stitches');
 assert.ok(badgePlan.stats.widthMm > 32.5, `4.0mm Satin border around 30mm rect should span ~34mm (got ${badgePlan.stats.widthMm.toFixed(1)}mm)`);
 
-console.log('20. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
+console.log('20. Verificare Grupare / Degrupare (Ctrl+G / Ctrl+U, grupuri imbricate, duplicare & Undo)...');
+store.state = createInitialState();
+store.addObjects([
+  { id: 'g1', type: 'rect', layerId: 'C02', cx: 100, cy: 100, w: 30, h: 20, rotation: 0 },
+  { id: 'g2', type: 'ellipse', layerId: 'C03', cx: 120, cy: 100, w: 15, h: 15, rotation: 0 },
+  { id: 'g3', type: 'rect', layerId: 'C00', cx: 200, cy: 100, w: 20, h: 20, rotation: 0 },
+], false, false);
+store.setSelection(['g1', 'g2']);
+const grpA = store.groupSelected();
+assert.ok(grpA, 'Grouping 2 selected objects must return a groupId');
+// Clicking only g1 must automatically expand selection to both g1 & g2!
+store.setSelection(['g1']);
+assert.equal(store.state.editor.selectedIds.length, 2, 'Clicking 1 member of a group must select all group members');
+// Nested group: Group(g1, g2) + g3
+store.setSelection(['g1', 'g3']);
+const grpOuter = store.groupSelected();
+assert.ok(grpOuter && grpOuter !== grpA, 'Nested grouping must create a new outer groupId');
+store.setSelection(['g3']);
+assert.equal(store.state.editor.selectedIds.length, 3, 'Clicking g3 must select all 3 members of outer group');
+// Duplicating must assign brand-new groupIds (never linked to original!)
+const clones = store.cloneObjectsWithFreshGroups(store.getSelectedObjects(), 20, 0);
+assert.equal(clones.length, 3);
+assert.notEqual(store.getOutermostGroupId(clones[0]), grpOuter, 'Cloned group must have fresh groupId');
+assert.equal(store.getOutermostGroupId(clones[0]), store.getOutermostGroupId(clones[2]), 'Cloned group members must share the same new groupId');
+// First Ungroup pops outer group, leaving inner Group(g1, g2) intact!
+assert.equal(store.ungroupSelected(), 1, 'First ungroup should dissolve outer group');
+store.setSelection(['g1']);
+assert.equal(store.state.editor.selectedIds.length, 2, 'Inner group (g1, g2) must remain grouped after outer ungroup');
+// Second Ungroup dissolves inner group; Undo restores it!
+assert.equal(store.ungroupSelected(), 1);
+store.setSelection(['g1']);
+assert.equal(store.state.editor.selectedIds.length, 1, 'g1 must be independent after second ungroup');
+store.undo();
+store.setSelection(['g1']);
+assert.equal(store.state.editor.selectedIds.length, 2, 'Undo must restore inner group');
+
+console.log('21. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const openDivs = (html.match(/<div\b/gi) || []).length;
 const closeDivs = (html.match(/<\/div>/gi) || []).length;

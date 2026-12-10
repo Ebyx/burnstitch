@@ -224,6 +224,8 @@ class Store {
             points: sp.points.map(p => ({ x: p.x, y: p.y })),
           }));
         }
+        if (obj.emb) clone.emb = { ...obj.emb };
+        if (obj.groupIds) clone.groupIds = [...obj.groupIds];
         return clone;
       }),
       layers: JSON.parse(JSON.stringify(this.state.layers)),
@@ -294,9 +296,91 @@ class Store {
     return this.state.objects.filter(o => set.has(o.id));
   }
 
-  setSelection(ids) {
-    this.state.editor.selectedIds = [...ids];
+  getOutermostGroupId(obj) {
+    return obj?.groupIds?.length ? obj.groupIds[obj.groupIds.length - 1] : null;
+  }
+
+  expandGroupSelection(ids) {
+    const idSet = new Set(ids);
+    const groupSet = new Set();
+    for (const o of this.state.objects) {
+      if (idSet.has(o.id)) {
+        const gid = this.getOutermostGroupId(o);
+        if (gid) groupSet.add(gid);
+      }
+    }
+    if (groupSet.size) {
+      for (const o of this.state.objects) {
+        const gid = this.getOutermostGroupId(o);
+        if (gid && groupSet.has(gid)) idSet.add(o.id);
+      }
+    }
+    return [...idSet];
+  }
+
+  setSelection(ids, { expandGroups = true } = {}) {
+    this.state.editor.selectedIds = expandGroups ? this.expandGroupSelection(ids) : [...ids];
     this.notify('selection');
+  }
+
+  groupSelected() {
+    const sel = this.getSelectedObjects();
+    if (sel.length < 2) return null;
+    // Avoid redundant wrapping if all selected objects already share the exact same single outermost group
+    const outerGroups = new Set(sel.map(o => this.getOutermostGroupId(o)));
+    if (outerGroups.size === 1 && !outerGroups.has(null)) {
+      const onlyGid = [...outerGroups][0];
+      const members = this.state.objects.filter(o => this.getOutermostGroupId(o) === onlyGid);
+      if (members.length === sel.length) return null;
+    }
+    this.pushHistory();
+    const gid = genId('grp');
+    for (const o of sel) {
+      if (!Array.isArray(o.groupIds)) o.groupIds = [];
+      o.groupIds.push(gid);
+    }
+    this.notify('objects');
+    return gid;
+  }
+
+  ungroupSelected() {
+    const sel = this.getSelectedObjects();
+    const outerGroups = new Set();
+    for (const o of sel) {
+      const gid = this.getOutermostGroupId(o);
+      if (gid) outerGroups.add(gid);
+    }
+    if (!outerGroups.size) return 0;
+    this.pushHistory();
+    for (const o of this.state.objects) {
+      const gid = this.getOutermostGroupId(o);
+      if (gid && outerGroups.has(gid)) {
+        o.groupIds.pop();
+        if (!o.groupIds.length) delete o.groupIds;
+      }
+    }
+    this.notify('objects');
+    return outerGroups.size;
+  }
+
+  cloneObjectsWithFreshGroups(objs, dx = 0, dy = 0) {
+    const gidMap = new Map();
+    const mapGid = (oldGid) => {
+      if (!gidMap.has(oldGid)) gidMap.set(oldGid, genId('grp'));
+      return gidMap.get(oldGid);
+    };
+    return objs.map(o => {
+      const c = { ...o, id: genId(o.type || 'obj'), cx: o.cx + dx, cy: o.cy + dy };
+      if (o.subpaths) {
+        c.subpaths = o.subpaths.map(sp => ({
+          closed: sp.closed,
+          points: sp.points.map(p => ({ x: p.x, y: p.y })),
+        }));
+      }
+      if (o.emb) c.emb = { ...o.emb };
+      if (o.groupIds?.length) c.groupIds = o.groupIds.map(mapGid);
+      return c;
+    });
   }
 
   deleteSelected() {

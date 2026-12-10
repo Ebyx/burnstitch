@@ -716,7 +716,7 @@ export class CadCanvas {
           const l = store.state.layers[o.layerId];
           if (!l || !l.show || o.type === 'image') continue;
           if (hitTestObject(wRaw.x, wRaw.y, o, tolMm, true)) {
-            store.setSelection([o.id]);
+            store.setSelection([o.id], { expandGroups: false });
             this.selectedNode = null;
             this.render();
             return;
@@ -825,13 +825,17 @@ export class CadCanvas {
 
       if (hitObj) {
         let selIds = [...store.state.editor.selectedIds];
+        const hitGroupMembers = store.expandGroupSelection([hitObj.id]);
         if (e.shiftKey) {
-          if (selIds.includes(hitObj.id)) selIds = selIds.filter(id => id !== hitObj.id);
-          else selIds.push(hitObj.id);
+          if (selIds.includes(hitObj.id)) {
+            const removeSet = new Set(hitGroupMembers);
+            selIds = selIds.filter(id => !removeSet.has(id));
+          } else {
+            selIds = [...new Set([...selIds, ...hitGroupMembers])];
+          }
           store.setSelection(selIds);
         } else if (!selIds.includes(hitObj.id)) {
-          selIds = [hitObj.id];
-          store.setSelection(selIds);
+          store.setSelection([hitObj.id]);
         }
         const selObjs = store.getSelectedObjects();
         this.initialBounds = getCombinedBounds(selObjs);
@@ -1475,12 +1479,29 @@ export class CadCanvas {
       if (b) {
         const tl = this.worldToScreen(b.minX, b.maxY);
         const br = this.worldToScreen(b.maxX, b.minY);
+        const outerGroups = new Set(selObjs.map(o => store.getOutermostGroupId(o)).filter(Boolean));
+        const isSingleGroup = outerGroups.size === 1 && selObjs.every(o => store.getOutermostGroupId(o) === [...outerGroups][0]);
+        const boxColor = isSingleGroup ? '#a78bfa' : '#38bdf8';
         ctx.save();
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = boxColor;
+        ctx.lineWidth = isSingleGroup ? 1.5 : 1.2;
         ctx.setLineDash([4, 3]);
         ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
         ctx.setLineDash([]);
+
+        if (isSingleGroup) {
+          const tag = `${getLang() === 'en' ? 'Group' : 'Grup'} (${selObjs.length})`;
+          ctx.font = 'bold 10px monospace';
+          const tw = ctx.measureText(tag).width + 10;
+          ctx.fillStyle = 'rgba(88, 28, 135, 0.88)';
+          ctx.fillRect(tl.x, tl.y - 18, tw, 15);
+          ctx.strokeStyle = '#a78bfa';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(tl.x, tl.y - 18, tw, 15);
+          ctx.fillStyle = '#ede9fe';
+          ctx.textAlign = 'left';
+          ctx.fillText(tag, tl.x + 5, tl.y - 7);
+        }
 
         // Line to rotation handle
         const mx = (tl.x + br.x) / 2;

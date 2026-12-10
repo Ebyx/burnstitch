@@ -2435,15 +2435,36 @@ function bindAllActions() {
   const duplicateSelection = () => {
     const sel = store.getSelectedObjects();
     if (!sel.length) return;
-    const clones = sel.map(o => {
-      const c = { ...o, id: genId(o.type), cx: o.cx + 10, cy: o.cy - 10 };
-      if (o.subpaths) c.subpaths = o.subpaths.map(sp => ({ closed: sp.closed, points: sp.points.map(p => ({ ...p })) }));
-      return c;
-    });
+    const clones = store.cloneObjectsWithFreshGroups(sel, 10, -10);
     store.addObjects(clones);
     cad.render();
   };
   $('btn-dup').addEventListener('click', duplicateSelection);
+
+  const doGroupSelection = () => {
+    const gid = store.groupSelected();
+    if (gid) {
+      cad.render();
+      showToast(getLang() === 'en'
+        ? `Grouped ${store.getSelectedObjects().length} objects (Ctrl+U to ungroup).`
+        : `Grupat ${store.getSelectedObjects().length} obiecte (Ctrl+U pentru degrupare).`);
+    } else {
+      showToast(getLang() === 'en'
+        ? 'Select at least 2 ungrouped objects to group (Shift+Click or drag box).'
+        : 'Selecteaza cel putin 2 obiecte pentru a le grupa (Shift+Click sau incadrare).');
+    }
+  };
+  const doUngroupSelection = () => {
+    const count = store.ungroupSelected();
+    if (count > 0) {
+      cad.render();
+      showToast(getLang() === 'en' ? 'Ungrouped selection.' : 'Selectia a fost degrupata.');
+    } else {
+      showToast(getLang() === 'en' ? 'No grouped objects selected.' : 'Nu exista obiecte grupate in selectie.');
+    }
+  };
+  $('btn-group')?.addEventListener('click', doGroupSelection);
+  $('btn-ungroup')?.addEventListener('click', doUngroupSelection);
 
   $('btn-flip-h').addEventListener('click', () => {
     const sel = store.getSelectedObjects();
@@ -2593,11 +2614,7 @@ function bindAllActions() {
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         if (r === 0 && c === 0) continue;
-        for (const o of sel) {
-          const copy = { ...o, id: genId(o.type), cx: o.cx + c * stepX, cy: o.cy - r * stepY };
-          if (o.subpaths) copy.subpaths = o.subpaths.map(sp => ({ closed: sp.closed, points: sp.points.map(p => ({ ...p })) }));
-          created.push(copy);
-        }
+        created.push(...store.cloneObjectsWithFreshGroups(sel, c * stepX, -r * stepY));
       }
     }
     store.addObjects(created);
@@ -2994,6 +3011,9 @@ function bindAllActions() {
 
     if (ctrl && key === 'z') { e.preventDefault(); store.undo(); cad.render(); }
     else if (ctrl && (key === 'y' || (e.shiftKey && key === 'z'))) { e.preventDefault(); store.redo(); cad.render(); }
+    else if (ctrl && e.shiftKey && key === 'g') { e.preventDefault(); doUngroupSelection(); }
+    else if (ctrl && key === 'g') { e.preventDefault(); doGroupSelection(); }
+    else if (ctrl && key === 'u') { e.preventDefault(); doUngroupSelection(); }
     else if (ctrl && key === 'd') { e.preventDefault(); duplicateSelection(); }
     else if (ctrl && key === 'a') {
       e.preventDefault();
@@ -3003,17 +3023,15 @@ function bindAllActions() {
       store.state.editor.clipboard = store.getSelectedObjects().map(o => {
         const c = { ...o };
         if (o.subpaths) c.subpaths = o.subpaths.map(sp => ({ closed: sp.closed, points: sp.points.map(p => ({ ...p })) }));
+        if (o.emb) c.emb = { ...o.emb };
+        if (o.groupIds) c.groupIds = [...o.groupIds];
         delete c._previewCanvas;
         delete c._previewKey;
         return c;
       });
       showToast('Copiat in clipboard.');
     } else if (ctrl && key === 'v' && store.state.editor.clipboard.length) {
-      const pasted = store.state.editor.clipboard.map(o => {
-        const c = { ...o, id: genId(o.type), cx: o.cx + 12, cy: o.cy - 12 };
-        if (o.subpaths) c.subpaths = o.subpaths.map(sp => ({ closed: sp.closed, points: sp.points.map(p => ({ ...p })) }));
-        return c;
-      });
+      const pasted = store.cloneObjectsWithFreshGroups(store.state.editor.clipboard, 12, -12);
       store.addObjects(pasted);
       cad.render();
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -3024,20 +3042,6 @@ function bindAllActions() {
         store.deleteSelected();
         cad.render();
       }
-    } else if (!ctrl && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
-      const sel = store.getSelectedObjects();
-      if (!sel.length) return;
-      e.preventDefault();
-      const step = e.shiftKey ? 10 : 1;
-      store.pushHistory();
-      for (const o of sel) {
-        if (key === 'arrowleft') o.cx -= step;
-        if (key === 'arrowright') o.cx += step;
-        if (key === 'arrowup') o.cy += step;
-        if (key === 'arrowdown') o.cy -= step;
-      }
-      store.notify('transform');
-      cad.render();
     } else if (!ctrl) {
       if (store.state.editor.tool === 'node') {
         if (key === 's') { cad.smoothSelectedPath(); showToast('Curba netezita.'); return; }
