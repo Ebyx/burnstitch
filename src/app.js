@@ -9,7 +9,7 @@ import {
 } from './geometry.js';
 import { buildVectorText, buildRichVectorText, getAllFonts, registerCustomFont, clearFontTraceCache } from './font.js';
 import { importSVG, importDXF, importGcode, importLightBurn, loadImageFile } from './importers.js';
-import { generateGcode, generateFrameGcode } from './cam.js';
+import { generateGcode, generateFrameGcode, getOriginAnchor } from './cam.js';
 import { GrblController } from './grbl.js';
 import { CadCanvas } from './canvas.js';
 import { PreviewSimulator, parseGcodeToSegments } from './preview.js';
@@ -2885,14 +2885,47 @@ function bindAllActions() {
 
   const doClearUserOrigin = () => {
     store.state.job.userOrigin = { x: 0, y: 0 };
+    store.state.job.startFrom = 'current';
+    if ($('sel-start-from')) $('sel-start-from').value = 'current';
     updateUserOriginUI();
     cad.render();
-    showToast(getLang() === 'en' ? 'User Origin cleared (0, 0).' : 'Origine Utilizator resetata la 0, 0.');
+    showToast(getLang() === 'en'
+      ? 'Origin reset -> back to Current Position (anchored on design).'
+      : 'Origine resetata -> revenire la Pozitia Curenta (ancorata pe model).');
+  };
+
+  const doOriginFromSelection = () => {
+    const sel = store.getSelectedObjects();
+    const targets = sel.length
+      ? sel
+      : store.state.objects.filter(o => {
+          const l = store.state.layers[o.layerId];
+          return l && !l.isTool && l.show && l.output;
+        });
+    if (!targets.length) {
+      showToast(getLang() === 'en' ? 'No selected or active object on canvas.' : 'Nu exista niciun element selectat sau activ pe masa.');
+      return;
+    }
+    const b = getCombinedBounds(targets);
+    const anc = getOriginAnchor(b, store.state.job.jobOrigin || 'bl');
+    const outX = Math.round(anc.x * 100) / 100;
+    const outY = Math.round((store.state.machine.originCorner === 'top-left'
+      ? (store.state.machine.bedHeight - anc.y)
+      : anc.y) * 100) / 100;
+    store.state.job.userOrigin = { x: outX, y: outY };
+    store.state.job.startFrom = 'user';
+    if ($('sel-start-from')) $('sel-start-from').value = 'user';
+    updateUserOriginUI();
+    cad.render();
+    showToast(getLang() === 'en'
+      ? `Origin set to ${sel.length ? 'selection' : 'design'} (${store.state.job.jobOrigin.toUpperCase()}): X${outX.toFixed(1)} Y${outY.toFixed(1)} mm.`
+      : `Origine mutata pe ${sel.length ? 'selectie' : 'model'} (${store.state.job.jobOrigin.toUpperCase()}): X${outX.toFixed(1)} Y${outY.toFixed(1)} mm.`);
   };
 
   $('btn-laser-set-origin').addEventListener('click', doSetUserOrigin);
   $('btn-laser-go-origin').addEventListener('click', doGoToUserOrigin);
   $('btn-laser-clear-origin').addEventListener('click', doClearUserOrigin);
+  $('btn-origin-from-sel')?.addEventListener('click', doOriginFromSelection);
 
   $('sel-start-from').value = store.state.job.startFrom || 'current';
   $('sel-start-from').addEventListener('change', (e) => {
