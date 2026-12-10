@@ -384,12 +384,29 @@ class Store {
   }
 
   deleteSelected() {
-    if (!this.state.editor.selectedIds.length) return;
-    this.pushHistory();
+    if (!this.state.editor.selectedIds.length) return 0;
     const set = new Set(this.state.editor.selectedIds);
-    this.state.objects = this.state.objects.filter(o => !set.has(o.id));
-    this.state.editor.selectedIds = [];
+    const deletable = this.state.objects.filter(o => set.has(o.id) && !o.locked);
+    if (!deletable.length) return 0;
+    this.pushHistory();
+    const delSet = new Set(deletable.map(o => o.id));
+    this.state.objects = this.state.objects.filter(o => !delSet.has(o.id));
+    this.state.editor.selectedIds = this.state.editor.selectedIds.filter(id => !delSet.has(id));
     this.notify('objects');
+    return deletable.length;
+  }
+
+  toggleLockSelected(forceState = null) {
+    const sel = this.getSelectedObjects();
+    if (!sel.length) return null;
+    this.pushHistory();
+    const nextLocked = forceState !== null ? !!forceState : !sel.every(o => o.locked);
+    for (const o of sel) {
+      if (nextLocked) o.locked = true;
+      else delete o.locked;
+    }
+    this.notify('objects');
+    return nextLocked;
   }
 
   deleteLayerObjects(layerId) {

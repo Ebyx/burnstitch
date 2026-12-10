@@ -24,12 +24,13 @@ import { processRasterImage } from './importers.js';
 const RULER_SIZE = 24;
 
 export class CadCanvas {
-  constructor(canvas, { onCursorMove, onJogClick, onTextRequested }) {
+  constructor(canvas, { onCursorMove, onJogClick, onTextRequested, onContextMenu }) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.onCursorMove = onCursorMove || (() => {});
     this.onJogClick = onJogClick || (() => {});
     this.onTextRequested = onTextRequested || (() => {});
+    this.onContextMenu = onContextMenu || (() => {});
 
     // Viewport state (world mm -> screen px)
     this.zoom = 1.4; // px per mm
@@ -668,10 +669,13 @@ export class CadCanvas {
         }
       }
 
-      // Middle click, Right click, Space+click, or Pan tool -> Pan
+      // Middle click, Right click, Space+click, or Pan tool -> Pan (short Right-click opens LightBurn Context Menu!)
       if (e.button === 1 || e.button === 2 || this.spacePressed || tool === 'pan') {
         this.mode = 'pan';
         this.dragStartScreen = { x: sx, y: sy, panX: this.panX, panY: this.panY };
+        this._rightClickCtx = e.button === 2
+          ? { sx, sy, clientX: e.clientX, clientY: e.clientY, world: wRaw, dragged: false }
+          : null;
         this.canvas.style.cursor = 'grabbing';
         return;
       }
@@ -797,6 +801,7 @@ export class CadCanvas {
       const handle = this._hitHandle(sx, sy);
       if (handle) {
         const sel = store.getSelectedObjects();
+        if (sel.some(o => o.locked)) return; // Locked shapes cannot be resized or rotated!
         this.initialBounds = getCombinedBounds(sel);
         this.initialObjStates = sel.map(o => ({
           id: o.id, cx: o.cx, cy: o.cy, w: o.w, h: o.h, rotation: o.rotation || 0,
@@ -838,11 +843,13 @@ export class CadCanvas {
           store.setSelection([hitObj.id]);
         }
         const selObjs = store.getSelectedObjects();
-        this.initialBounds = getCombinedBounds(selObjs);
-        this.initialObjStates = selObjs.map(o => ({ id: o.id, cx: o.cx, cy: o.cy }));
-        this.dragStartWorld = wRaw;
-        this.mode = 'drag';
-        this._dragHistoryPushed = false;
+        if (!selObjs.some(o => o.locked)) {
+          this.initialBounds = getCombinedBounds(selObjs);
+          this.initialObjStates = selObjs.map(o => ({ id: o.id, cx: o.cx, cy: o.cy }));
+          this.dragStartWorld = wRaw;
+          this.mode = 'drag';
+          this._dragHistoryPushed = false;
+        }
       } else {
         if (!e.shiftKey) store.setSelection([]);
         this.mode = 'marquee';
@@ -893,6 +900,9 @@ export class CadCanvas {
       }
 
       if (this.mode === 'pan') {
+        if (this._rightClickCtx && Math.hypot(sx - this._rightClickCtx.sx, sy - this._rightClickCtx.sy) > 4) {
+          this._rightClickCtx.dragged = true;
+        }
         this.panX = this.dragStartScreen.panX + (sx - this.dragStartScreen.x);
         this.panY = this.dragStartScreen.panY + (sy - this.dragStartScreen.y);
         this.render();
@@ -1002,6 +1012,26 @@ export class CadCanvas {
 
       if (this.mode === 'pan') {
         this.canvas.style.cursor = this.spacePressed ? 'grab' : 'default';
+        if (this._rightClickCtx && !this._rightClickCtx.dragged) {
+          const ctxInfo = this._rightClickCtx;
+          // If right-clicked on an unselected object, select it first (LightBurn behavior!)
+          const tolMm = Math.max(1.5, 7 / this.zoom);
+          const objs = store.state.objects;
+          for (let i = objs.length - 1; i >= 0; i--) {
+            const o = objs[i];
+            const l = store.state.layers[o.layerId];
+            if (!l || !l.show) continue;
+            const fillHit = l.mode === 'fill' || l.mode === 'fill+line' || o.type === 'image' || o.type === 'text';
+            if (hitTestObject(ctxInfo.world.x, ctxInfo.world.y, o, tolMm, fillHit)) {
+              if (!store.state.editor.selectedIds.includes(o.id)) {
+                store.setSelection([o.id]);
+              }
+              break;
+            }
+          }
+          this.onContextMenu(ctxInfo.clientX, ctxInfo.clientY, ctxInfo.world);
+        }
+        this._rightClickCtx = null;
       } else if (this.mode === 'measure') {
         if (!this.measureDragMoved) {
           // Pure click in Measure tool: pin/lock the hovered edge or curved corner inspection!
@@ -1481,24 +1511,29 @@ export class CadCanvas {
         const br = this.worldToScreen(b.maxX, b.minY);
         const outerGroups = new Set(selObjs.map(o => store.getOutermostGroupId(o)).filter(Boolean));
         const isSingleGroup = outerGroups.size === 1 && selObjs.every(o => store.getOutermostGroupId(o) === [...outerGroups][0]);
-        const boxColor = isSingleGroup ? '#a78bfa' : '#38bdf8';
+        const anyLocked = selObjs.some(o => o.locked);
+        const boxColor = anyLocked ? '#f59e0b' : (isSingleGroup ? '#a78bfa' : '#38bdf8');
         ctx.save();
         ctx.strokeStyle = boxColor;
-        ctx.lineWidth = isSingleGroup ? 1.5 : 1.2;
+        ctx.lineWidth = (isSingleGroup || anyLocked) ? 1.5 : 1.2;
         ctx.setLineDash([4, 3]);
         ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
         ctx.setLineDash([]);
 
-        if (isSingleGroup) {
-          const tag = `${getLang() === 'en' ? 'Group' : 'Grup'} (${selObjs.length})`;
+        if (isSingleGroup || anyLocked) {
+          const parts = [];
+          if (anyLocked) parts.push('🔒');
+          if (isSingleGroup) parts.push(`${getLang() === 'en' ? 'Group' : 'Grup'} (${selObjs.length})`);
+          else if (anyLocked) parts.push(getLang() === 'en' ? 'Locked' : 'Blocat');
+          const tag = parts.join(' ');
           ctx.font = 'bold 10px monospace';
           const tw = ctx.measureText(tag).width + 10;
-          ctx.fillStyle = 'rgba(88, 28, 135, 0.88)';
+          ctx.fillStyle = anyLocked ? 'rgba(120, 53, 15, 0.9)' : 'rgba(88, 28, 135, 0.88)';
           ctx.fillRect(tl.x, tl.y - 18, tw, 15);
-          ctx.strokeStyle = '#a78bfa';
+          ctx.strokeStyle = boxColor;
           ctx.lineWidth = 1;
           ctx.strokeRect(tl.x, tl.y - 18, tw, 15);
-          ctx.fillStyle = '#ede9fe';
+          ctx.fillStyle = anyLocked ? '#fef3c7' : '#ede9fe';
           ctx.textAlign = 'left';
           ctx.fillText(tag, tl.x + 5, tl.y - 7);
         }

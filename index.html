@@ -57,6 +57,7 @@
         <button id="btn-machine-settings" class="tb-btn laser-only" data-i18n="tb_machine" data-i18n-title="tb_machine_title" title="Setari masina & GRBL">⚙ Masina</button>
         <button id="btn-hoop-pill" class="tb-btn hoop-pill emb-only" title="Schimba Ghergheful Elna eXpressive 830L">Gherghef: SQ20b (200×200)</button>
         <button id="btn-lang-toggle" class="tb-btn lang-btn" title="Switch language (Romana / English)">🌐 RO</button>
+        <button id="btn-shortcuts" class="tb-btn icon-only" title="Scurtaturi tastatura & Actiuni LightBurn (F1)">?</button>
         <span class="sep"></span>
         <!-- Panel Visibility Toggles -->
         <div class="panel-toggles">
@@ -113,6 +114,16 @@
         <button class="mini-btn" data-align="top" title="Align Top (Grup = unitate; Shift+Click = fata de pat)">⬒</button>
         <button class="mini-btn" data-align="vcenter" title="Align Center V (Grup = unitate; Shift+Click = fata de pat)">⊟</button>
         <button class="mini-btn" data-align="bottom" title="Align Bottom (Grup = unitate; Shift+Click = fata de pat)">⬓</button>
+        <span class="sep"></span>
+        <button class="mini-btn" id="btn-dist-h" title="Distribuie egal pe orizontala (3+ obiecte/grupuri)">⫼</button>
+        <button class="mini-btn" id="btn-dist-v" title="Distribuie egal pe verticala (3+ obiecte/grupuri)">☰</button>
+        <span class="sep"></span>
+        <button class="mini-btn" id="btn-bool-weld" title="Weld / Unire forme (Alt+W)">∪</button>
+        <button class="mini-btn" id="btn-bool-sub" title="Subtract / Decupare (Alt+S)">◰</button>
+        <button class="mini-btn" id="btn-bool-int" title="Intersect / Intersectie (Alt+I)">∩</button>
+        <button class="mini-btn" id="btn-break-apart" title="Break Apart — separa sub-traseele (Alt+B)">✂</button>
+        <button class="mini-btn" id="btn-auto-join" title="Auto-Join — uneste capetele deschise (Alt+J)">⛓</button>
+        <button class="mini-btn" id="btn-lock-sel" title="Blocheaza / Deblocheaza selectia (Ctrl+L)">🔒</button>
       </div>
 
       <div class="prop-group right">
@@ -914,6 +925,88 @@
           ✎ Importa pe Masa (Vectori Editabili)<br/>
           <small style="font-weight:400;color:var(--text-dim);">Transforma traseele G1/G2/G3 in forme editabile pe straturi.</small>
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LIGHTBURN-STYLE RIGHT-CLICK CONTEXT MENU -->
+  <div id="ctx-menu" class="ctx-menu hidden" role="menu">
+    <button type="button" data-ctx="cut"><span>✂ Cut</span><kbd>Ctrl+X</kbd></button>
+    <button type="button" data-ctx="copy"><span>📋 Copy</span><kbd>Ctrl+C</kbd></button>
+    <button type="button" data-ctx="paste"><span>📄 Paste</span><kbd>Ctrl+V</kbd></button>
+    <button type="button" data-ctx="paste-inplace"><span>📌 Paste in Place</span><kbd>Alt+V</kbd></button>
+    <button type="button" data-ctx="dup"><span>⧉ Duplicate</span><kbd>Ctrl+D</kbd></button>
+    <div class="ctx-sep"></div>
+    <button type="button" data-ctx="group"><span>G+ Group</span><kbd>Ctrl+G</kbd></button>
+    <button type="button" data-ctx="ungroup"><span>G− Ungroup</span><kbd>Ctrl+U</kbd></button>
+    <button type="button" data-ctx="lock"><span>🔒 Lock / Unlock</span><kbd>Ctrl+L</kbd></button>
+    <div class="ctx-sep"></div>
+    <button type="button" data-ctx="weld"><span>∪ Weld (Unire)</span><kbd>Alt+W</kbd></button>
+    <button type="button" data-ctx="subtract"><span>◰ Subtract (Decupare)</span><kbd>Alt+S</kbd></button>
+    <button type="button" data-ctx="intersect"><span>∩ Intersect</span><kbd>Alt+I</kbd></button>
+    <button type="button" data-ctx="break-apart"><span>✂ Break Apart</span><kbd>Alt+B</kbd></button>
+    <button type="button" data-ctx="auto-join"><span>⛓ Auto-Join</span><kbd>Alt+J</kbd></button>
+    <button type="button" data-ctx="to-path"><span>✎ Convert to Path</span><kbd>Ctrl+Shift+P</kbd></button>
+    <div class="ctx-sep"></div>
+    <button type="button" data-ctx="rot-ccw"><span>↺ Rotate -90°</span><kbd>,</kbd></button>
+    <button type="button" data-ctx="rot-cw"><span>↻ Rotate +90°</span><kbd>.</kbd></button>
+    <button type="button" data-ctx="flip-h"><span>⇄ Flip Horizontal</span><kbd>Ctrl+Shift+H</kbd></button>
+    <button type="button" data-ctx="flip-v"><span>⇅ Flip Vertical</span><kbd>Ctrl+Shift+F</kbd></button>
+    <button type="button" data-ctx="select-layer"><span>🎨 Select All on Layer</span><kbd></kbd></button>
+    <div class="ctx-sep"></div>
+    <button type="button" data-ctx="delete" class="danger"><span>🗑 Delete</span><kbd>Del</kbd></button>
+  </div>
+
+  <!-- MODAL: KEYBOARD SHORTCUTS CHEAT-SHEET (F1 / ?) -->
+  <div id="modal-shortcuts" class="modal hidden">
+    <div class="modal-card" style="width:640px;">
+      <div class="modal-head">
+        <h3>⌨ Scurtaturi Tastatura &amp; Actiuni Design (stil LightBurn)</h3>
+        <button class="close-modal" data-close="modal-shortcuts">✕</button>
+      </div>
+      <div class="modal-body shortcuts-grid">
+        <div class="sc-col">
+          <h4>📁 Fisier &amp; Clipboard</h4>
+          <div class="sc-row"><span>Salveaza (suprascrie)</span><kbd>Ctrl+S</kbd></div>
+          <div class="sc-row"><span>Save As (nume nou)</span><kbd>Ctrl+Shift+S</kbd></div>
+          <div class="sc-row"><span>Deschide proiect</span><kbd>Ctrl+O</kbd></div>
+          <div class="sc-row"><span>Export G-code / .JEF</span><kbd>Ctrl+E</kbd></div>
+          <div class="sc-row"><span>Simulare / Preview</span><kbd>Alt+P</kbd></div>
+          <div class="sc-row"><span>Cut / Copy / Paste</span><kbd>Ctrl+X / C / V</kbd></div>
+          <div class="sc-row"><span>Paste in Place (exact)</span><kbd>Alt+V</kbd></div>
+          <div class="sc-row"><span>Duplicate</span><kbd>Ctrl+D</kbd></div>
+          <div class="sc-row"><span>Undo / Redo</span><kbd>Ctrl+Z / Y</kbd></div>
+
+          <h4>🎯 Selectie &amp; Grupuri</h4>
+          <div class="sc-row"><span>Select All / Deselect</span><kbd>Ctrl+A / Shift+A</kbd></div>
+          <div class="sc-row"><span>Invert Selection</span><kbd>Ctrl+I</kbd></div>
+          <div class="sc-row"><span>Group / Ungroup</span><kbd>Ctrl+G / U</kbd></div>
+          <div class="sc-row"><span>Lock / Unlock</span><kbd>Ctrl+L</kbd></div>
+          <div class="sc-row"><span>Meniu rapid obiect</span><kbd>Click Dreapta</kbd></div>
+        </div>
+        <div class="sc-col">
+          <h4>📐 Vectori &amp; Boolean</h4>
+          <div class="sc-row"><span>Weld / Union (Unire)</span><kbd>Alt+W</kbd></div>
+          <div class="sc-row"><span>Subtract (Decupare)</span><kbd>Alt+S</kbd></div>
+          <div class="sc-row"><span>Intersect</span><kbd>Alt+I</kbd></div>
+          <div class="sc-row"><span>Break Apart (separa)</span><kbd>Alt+B</kbd></div>
+          <div class="sc-row"><span>Auto-Join (inchide)</span><kbd>Alt+J</kbd></div>
+          <div class="sc-row"><span>Convert to Path</span><kbd>Ctrl+Shift+P</kbd></div>
+          <div class="sc-row"><span>Rotate -90° / +90°</span><kbd>, / .</kbd></div>
+          <div class="sc-row"><span>Rotate -15° / +15°</span><kbd>Shift + , / .</kbd></div>
+          <div class="sc-row"><span>Flip H / Flip V</span><kbd>Ctrl+Shift+H / F</kbd></div>
+          <div class="sc-row"><span>Center on Bed / Hoop</span><kbd>Ctrl+Shift+C</kbd></div>
+
+          <h4>🧭 Unelte &amp; Navigare</h4>
+          <div class="sc-row"><span>Select / Node / Measure</span><kbd>V / N / M</kbd></div>
+          <div class="sc-row"><span>Line / Rect / Ellipse / Poly / Text</span><kbd>L / R / E / P / T</kbd></div>
+          <div class="sc-row"><span>Pan Canvas / Rapid</span><kbd>↑↓←→ / Shift</kbd></div>
+          <div class="sc-row"><span>Mutare fina obiect (1 / 0.1mm)</span><kbd>Alt + ↑↓←→</kbd></div>
+          <div class="sc-row"><span>Zoom In / Out / Fit</span><kbd>+ / - / F</kbd></div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" data-close="modal-shortcuts">Am inteles</button>
       </div>
     </div>
   </div>

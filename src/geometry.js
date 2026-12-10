@@ -1139,3 +1139,282 @@ export function inspectGeometryAtPoint(wx, wy, objects, layers, tolMm = 3.0) {
     anchor: { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 },
   };
 }
+
+// ---------- LightBurn-Style Vector Operations: Exact Boolean (Weld/Subtract/Intersect), Auto-Join & Break Apart ----------
+
+function pointInClosedPolys(px, py, polys) {
+  let inside = false;
+  for (const sp of polys) {
+    if (!sp.closed || sp.points.length < 3) continue;
+    const pts = sp.points;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const xi = pts[i].x, yi = pts[i].y;
+      const xj = pts[j].x, yj = pts[j].y;
+      if (((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-15) + xi)) {
+        inside = !inside;
+      }
+    }
+  }
+  return inside;
+}
+
+function evalBoolOp(inA, inB, op) {
+  if (op === 'union' || op === 'weld') return inA || inB;
+  if (op === 'subtract' || op === 'difference') return inA && !inB;
+  if (op === 'intersect') return inA && inB;
+  if (op === 'xor') return inA !== inB;
+  return inA || inB;
+}
+
+/**
+ * Exact 2D vector Boolean engine (Union/Weld, Subtract/Difference, Intersect, XOR)
+ * supporting arbitrary concave polygons, circles, and shapes with holes.
+ * Returns Array<{ closed: true, points: [{x, y}] }> in world mm.
+ */
+export function booleanPolygons(polysA, polysB, op = 'union') {
+  const closedA = polysA.filter(sp => sp.closed && sp.points.length >= 3);
+  const closedB = polysB.filter(sp => sp.closed && sp.points.length >= 3);
+  if (!closedA.length && !closedB.length) return [];
+
+  const segs = [];
+  const pushPolys = (polys) => {
+    for (const sp of polys) {
+      const pts = sp.points;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        if (dist(a, b) > 1e-5) segs.push({ a, b, splits: [0, 1] });
+      }
+    }
+  };
+  pushPolys(closedA);
+  pushPolys(closedB);
+
+  const EPS_T = 1e-6;
+  const EPS_COL = 1e-4;
+
+  // 1. Find all segment-segment intersections & collinear overlaps and record split parameters t in (0, 1)
+  for (let i = 0; i < segs.length; i++) {
+    const s1 = segs[i];
+    const rX = s1.b.x - s1.a.x, rY = s1.b.y - s1.a.y;
+    const rLen2 = rX * rX + rY * rY;
+    const min1X = Math.min(s1.a.x, s1.b.x) - EPS_COL;
+    const max1X = Math.max(s1.a.x, s1.b.x) + EPS_COL;
+    const min1Y = Math.min(s1.a.y, s1.b.y) - EPS_COL;
+    const max1Y = Math.max(s1.a.y, s1.b.y) + EPS_COL;
+
+    for (let j = i + 1; j < segs.length; j++) {
+      const s2 = segs[j];
+      if (Math.max(s2.a.x, s2.b.x) < min1X || Math.min(s2.a.x, s2.b.x) > max1X ||
+          Math.max(s2.a.y, s2.b.y) < min1Y || Math.min(s2.a.y, s2.b.y) > max1Y) continue;
+
+      const qX = s2.b.x - s2.a.x, qY = s2.b.y - s2.a.y;
+      const denom = rX * qY - rY * qX;
+      const dx = s2.a.x - s1.a.x, dy = s2.a.y - s1.a.y;
+
+      if (Math.abs(denom) > 1e-9) {
+        const t = (dx * qY - dy * qX) / denom;
+        const u = (dx * rY - dy * rX) / denom;
+        if (t >= -EPS_T && t <= 1 + EPS_T && u >= -EPS_T && u <= 1 + EPS_T) {
+          if (t > EPS_T && t < 1 - EPS_T) s1.splits.push(t);
+          if (u > EPS_T && u < 1 - EPS_T) s2.splits.push(u);
+        }
+      } else {
+        // Collinear or parallel: project endpoints onto opposite segment
+        const cross = Math.abs(dx * rY - dy * rX) / Math.sqrt(rLen2);
+        if (cross < EPS_COL) {
+          const qLen2 = qX * qX + qY * qY;
+          for (const p of [s2.a, s2.b]) {
+            const t = ((p.x - s1.a.x) * rX + (p.y - s1.a.y) * rY) / rLen2;
+            if (t > EPS_T && t < 1 - EPS_T) s1.splits.push(t);
+          }
+          for (const p of [s1.a, s1.b]) {
+            const u = ((p.x - s2.a.x) * qX + (p.y - s2.a.y) * qY) / qLen2;
+            if (u > EPS_T && u < 1 - EPS_T) s2.splits.push(u);
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Classify each split sub-segment by sampling tiny left/right normal offsets at its midpoint
+  const QUANT = 1000; // 0.001 mm snap precision
+  const vKey = (p) => `${Math.round(p.x * QUANT)},${Math.round(p.y * QUANT)}`;
+  const canonPts = new Map();
+  const getCanon = (p) => {
+    const k = vKey(p);
+    if (!canonPts.has(k)) canonPts.set(k, { x: Math.round(p.x * QUANT) / QUANT, y: Math.round(p.y * QUANT) / QUANT });
+    return { key: k, pt: canonPts.get(k) };
+  };
+
+  const edgeSet = new Set();
+  const directedEdges = [];
+
+  for (const s of segs) {
+    s.splits.sort((a, b) => a - b);
+    const uniqueT = [s.splits[0]];
+    for (let k = 1; k < s.splits.length; k++) {
+      if (s.splits[k] - uniqueT[uniqueT.length - 1] > 1e-6) uniqueT.push(s.splits[k]);
+    }
+    for (let k = 0; k < uniqueT.length - 1; k++) {
+      const t0 = uniqueT[k], t1 = uniqueT[k + 1];
+      const p0 = { x: s.a.x + (s.b.x - s.a.x) * t0, y: s.a.y + (s.b.y - s.a.y) * t0 };
+      const p1 = { x: s.a.x + (s.b.x - s.a.x) * t1, y: s.a.y + (s.b.y - s.a.y) * t1 };
+      const len = dist(p0, p1);
+      if (len < 2e-3) continue;
+
+      const mx = (p0.x + p1.x) / 2, my = (p0.y + p1.y) / 2;
+      const nx = -(p1.y - p0.y) / len, ny = (p1.x - p0.x) / len;
+      const eps = Math.min(2e-3, len * 0.2);
+
+      const inL = evalBoolOp(
+        pointInClosedPolys(mx + nx * eps, my + ny * eps, closedA),
+        pointInClosedPolys(mx + nx * eps, my + ny * eps, closedB),
+        op
+      );
+      const inR = evalBoolOp(
+        pointInClosedPolys(mx - nx * eps, my - ny * eps, closedA),
+        pointInClosedPolys(mx - nx * eps, my - ny * eps, closedB),
+        op
+      );
+      if (inL === inR) continue;
+
+      // Orient so interior (true) is ALWAYS on the left side of the directed edge
+      const u = getCanon(inL ? p0 : p1);
+      const v = getCanon(inL ? p1 : p0);
+      if (u.key === v.key) continue;
+      const ek = `${u.key}->${v.key}`;
+      if (edgeSet.has(ek)) continue;
+      edgeSet.add(ek);
+      directedEdges.push({
+        uKey: u.key,
+        vKey: v.key,
+        u: u.pt,
+        v: v.pt,
+        angle: Math.atan2(v.pt.y - u.pt.y, v.pt.x - u.pt.x),
+        used: false,
+      });
+    }
+  }
+
+  // 3. Chain surviving directed boundary edges into clean closed polygons
+  const outByVertex = new Map();
+  for (const e of directedEdges) {
+    if (!outByVertex.has(e.uKey)) outByVertex.set(e.uKey, []);
+    outByVertex.get(e.uKey).push(e);
+  }
+
+  const loops = [];
+  for (const startEdge of directedEdges) {
+    if (startEdge.used) continue;
+    const pts = [];
+    let cur = startEdge;
+    let guard = 0;
+    let closedOk = false;
+
+    while (cur && !cur.used && guard++ < directedEdges.length + 2) {
+      cur.used = true;
+      pts.push(cur.u);
+      if (cur.vKey === startEdge.uKey) {
+        closedOk = true;
+        break;
+      }
+      const candidates = (outByVertex.get(cur.vKey) || []).filter(c => !c.used);
+      if (!candidates.length) break;
+      if (candidates.length === 1) {
+        cur = candidates[0];
+      } else {
+        // Pick sharpest right turn (keeps kissing/shared vertices as clean non-crossing simple loops)
+        const backAng = Math.atan2(cur.u.y - cur.v.y, cur.u.x - cur.v.x);
+        let best = candidates[0], bestDelta = Infinity;
+        for (const cand of candidates) {
+          let d = cand.angle - backAng;
+          while (d <= 0) d += Math.PI * 2;
+          if (d < bestDelta) { bestDelta = d; best = cand; }
+        }
+        cur = best;
+      }
+    }
+
+    if (closedOk && pts.length >= 3) {
+      // Remove redundant collinear vertices along straight merged edges
+      const cleaned = [];
+      for (let i = 0; i < pts.length; i++) {
+        const prev = pts[(i - 1 + pts.length) % pts.length];
+        const p = pts[i];
+        const next = pts[(i + 1) % pts.length];
+        const v1x = p.x - prev.x, v1y = p.y - prev.y;
+        const v2x = next.x - p.x, v2y = next.y - p.y;
+        const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+        if (l1 < 1e-4 || l2 < 1e-4) continue;
+        const cross = Math.abs((v1x * v2y - v1y * v2x) / (l1 * l2));
+        const dot = (v1x * v2x + v1y * v2y) / (l1 * l2);
+        if (cross < 1e-3 && dot > 0) continue;
+        cleaned.push(p);
+      }
+      if (cleaned.length >= 3 && Math.abs(polygonSignedArea(cleaned)) > 0.01) {
+        loops.push({ closed: true, points: cleaned });
+      }
+    }
+  }
+  return loops;
+}
+
+/**
+ * Auto-Joins open polylines whose endpoints lie within toleranceMm (LightBurn Alt+J).
+ * Closed subpaths are kept as-is; open chains whose start & end meet within tolerance become closed loops!
+ */
+export function autoJoinPolylines(subpaths, toleranceMm = 0.5) {
+  const closed = [];
+  const open = [];
+  for (const sp of subpaths) {
+    if (!sp.points || sp.points.length < 2) continue;
+    const pts = sp.points.map(p => ({ x: p.x, y: p.y }));
+    if (sp.closed || (pts.length >= 3 && dist(pts[0], pts[pts.length - 1]) <= toleranceMm)) {
+      if (pts.length > 2 && dist(pts[0], pts[pts.length - 1]) <= 1e-4) pts.pop();
+      closed.push({ closed: true, points: pts });
+    } else {
+      open.push(pts);
+    }
+  }
+
+  let merged = true;
+  while (merged && open.length > 1) {
+    merged = false;
+    for (let i = 0; i < open.length && !merged; i++) {
+      const a = open[i];
+      for (let j = i + 1; j < open.length && !merged; j++) {
+        const b = open[j];
+        const aStart = a[0], aEnd = a[a.length - 1];
+        const bStart = b[0], bEnd = b[b.length - 1];
+        let joined = null;
+        if (dist(aEnd, bStart) <= toleranceMm) {
+          joined = [...a, ...b.slice(1)];
+        } else if (dist(aEnd, bEnd) <= toleranceMm) {
+          joined = [...a, ...b.slice(0, -1).reverse()];
+        } else if (dist(aStart, bEnd) <= toleranceMm) {
+          joined = [...b, ...a.slice(1)];
+        } else if (dist(aStart, bStart) <= toleranceMm) {
+          joined = [...b.slice(1).reverse(), ...a];
+        }
+        if (joined) {
+          open.splice(j, 1);
+          open.splice(i, 1);
+          if (joined.length >= 3 && dist(joined[0], joined[joined.length - 1]) <= toleranceMm) {
+            if (dist(joined[0], joined[joined.length - 1]) <= 1e-4) joined.pop();
+            closed.push({ closed: true, points: joined });
+          } else {
+            open.push(joined);
+          }
+          merged = true;
+        }
+      }
+    }
+  }
+
+  for (const pts of open) {
+    const isLoop = pts.length >= 3 && dist(pts[0], pts[pts.length - 1]) <= toleranceMm;
+    if (isLoop && dist(pts[0], pts[pts.length - 1]) <= 1e-4) pts.pop();
+    closed.push({ closed: isLoop, points: pts });
+  }
+  return closed;
+}

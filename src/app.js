@@ -6,6 +6,9 @@ import {
   getWorldPolylines,
   offsetPolyline,
   createPathObjectFromWorldSubpaths,
+  convertObjectToEditablePath,
+  booleanPolygons,
+  autoJoinPolylines,
 } from './geometry.js';
 import { buildVectorText, buildRichVectorText, getAllFonts, registerCustomFont, clearFontTraceCache } from './font.js';
 import { importSVG, importDXF, importGcode, importLightBurn, loadImageFile } from './importers.js';
@@ -197,7 +200,12 @@ const cad = new CadCanvas($('cad-canvas'), {
     });
     setTool('select');
   },
+  onContextMenu: (clientX, clientY, worldPt) => {
+    openCanvasContextMenu(clientX, clientY, worldPt);
+  },
 });
+
+let openCanvasContextMenu = () => {};
 
 // ---------- Preview Simulator ----------
 const simulator = new PreviewSimulator($('preview-canvas'));
@@ -3151,12 +3159,350 @@ function bindAllActions() {
     if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files);
   });
 
-  // Global Keyboard Shortcuts
+  // ---------- LightBurn Design Actions (Cut, Paste in Place, Rotate, Distribute, Boolean, Break Apart, Auto-Join, Lock, Context Menu) ----------
+  const copySelection = ({ silent = false } = {}) => {
+    const sel = store.getSelectedObjects();
+    if (!sel.length) return false;
+    store.state.editor.clipboard = sel.map(o => {
+      const c = { ...o };
+      if (o.subpaths) c.subpaths = o.subpaths.map(sp => ({ closed: sp.closed, points: sp.points.map(p => ({ ...p })) }));
+      if (o.emb) c.emb = { ...o.emb };
+      if (o.groupIds) c.groupIds = [...o.groupIds];
+      delete c._previewCanvas;
+      delete c._previewKey;
+      delete c.locked;
+      return c;
+    });
+    if (!silent) showToast(getLang() === 'en' ? `Copied ${sel.length} object(s).` : `Copiat ${sel.length} obiect(e).`);
+    return true;
+  };
+
+  const cutSelection = () => {
+    if (!copySelection({ silent: true })) return;
+    const deleted = store.deleteSelected();
+    cad.render();
+    if (deleted > 0) {
+      showToast(getLang() === 'en' ? `Cut ${deleted} object(s) (Ctrl+V / Alt+V to paste).` : `Decupat (Cut) ${deleted} obiect(e).`);
+    } else {
+      showToast(getLang() === 'en' ? 'Selected objects are locked (Ctrl+L to unlock).' : 'Obiectele selectate sunt blocate (Ctrl+L pentru deblocare).');
+    }
+  };
+
+  const pasteSelection = ({ inPlace = false } = {}) => {
+    if (!store.state.editor.clipboard.length) return;
+    const dx = inPlace ? 0 : 12;
+    const dy = inPlace ? 0 : -12;
+    const pasted = store.cloneObjectsWithFreshGroups(store.state.editor.clipboard, dx, dy);
+    store.addObjects(pasted);
+    cad.render();
+    showToast(inPlace
+      ? (getLang() === 'en' ? 'Pasted in place (exact position).' : 'Lipit exact pe pozitie (Paste in Place).')
+      : (getLang() === 'en' ? `Pasted ${pasted.length} object(s).` : `Lipit ${pasted.length} obiect(e).`));
+  };
+
+  const rotateSelectionBy = (deltaDeg) => {
+    const sel = store.getSelectedObjects().filter(o => !o.locked);
+    if (!sel.length) return;
+    store.pushHistory();
+    const b = getCombinedBounds(sel);
+    const rad = (deltaDeg * Math.PI) / 180;
+    const cos = Math.cos(rad), sin = Math.sin(rad);
+    for (const o of sel) {
+      const rx = o.cx - b.cx, ry = o.cy - b.cy;
+      o.cx = b.cx + rx * cos - ry * sin;
+      o.cy = b.cy + rx * sin + ry * cos;
+      o.rotation = Math.round((((o.rotation || 0) + deltaDeg) % 360) * 10) / 10;
+    }
+    store.notify('transform');
+    cad.render();
+  };
+
+  const distributeSelection = (axis) => {
+    const sel = store.getSelectedObjects().filter(o => !o.locked);
+    const unitMap = new Map();
+    const units = [];
+    for (const o of sel) {
+      const gid = store.getOutermostGroupId(o);
+      if (gid) {
+        if (!unitMap.has(gid)) { const u = { objects: [] }; unitMap.set(gid, u); units.push(u); }
+        unitMap.get(gid).objects.push(o);
+      } else {
+        units.push({ objects: [o] });
+      }
+    }
+    if (units.length < 3) {
+      showToast(getLang() === 'en'
+        ? 'Select at least 3 objects or groups to distribute evenly.'
+        : 'Selecteaza cel putin 3 obiecte sau grupuri pentru distribuire egala.');
+      return;
+    }
+    store.pushHistory();
+    for (const u of units) u.bounds = getCombinedBounds(u.objects);
+    if (axis === 'h') {
+      units.sort((a, b) => a.bounds.minX - b.bounds.minX);
+      const totalSpan = units[units.length - 1].bounds.maxX - units[0].bounds.minX;
+      const sumW = units.reduce((acc, u) => acc + u.bounds.width, 0);
+      const gap = (totalSpan - sumW) / (units.length - 1);
+      let cursor = units[0].bounds.minX;
+      for (const u of units) {
+        const dx = cursor - u.bounds.minX;
+        for (const o of u.objects) o.cx += dx;
+        cursor += u.bounds.width + gap;
+      }
+    } else {
+      units.sort((a, b) => a.bounds.minY - b.bounds.minY);
+      const totalSpan = units[units.length - 1].bounds.maxY - units[0].bounds.minY;
+      const sumH = units.reduce((acc, u) => acc + u.bounds.height, 0);
+      const gap = (totalSpan - sumH) / (units.length - 1);
+      let cursor = units[0].bounds.minY;
+      for (const u of units) {
+        const dy = cursor - u.bounds.minY;
+        for (const o of u.objects) o.cy += dy;
+        cursor += u.bounds.height + gap;
+      }
+    }
+    store.notify('transform');
+    cad.render();
+    showToast(axis === 'h' ? 'Distribuit egal pe orizontala.' : 'Distribuit egal pe verticala.');
+  };
+
+  const runBooleanOp = (op) => {
+    const sel = store.getSelectedObjects().filter(o => o.type !== 'image' && !o.locked);
+    if (sel.length < 2) {
+      showToast(getLang() === 'en'
+        ? 'Select at least 2 closed shapes for Boolean (Weld / Subtract / Intersect).'
+        : 'Selecteaza cel putin 2 forme inchise pentru operatii Boolean (Weld / Subtract / Intersect).');
+      return;
+    }
+    // Preserve selection order if possible (first selected = base shape A, remaining = cutters/weld B!)
+    const selOrder = store.state.editor.selectedIds
+      .map(id => sel.find(o => o.id === id))
+      .filter(Boolean);
+    const ordered = selOrder.length >= 2 ? selOrder : sel;
+
+    let accPolys = getWorldPolylines(ordered[0]);
+    for (let i = 1; i < ordered.length; i++) {
+      const nextPolys = getWorldPolylines(ordered[i]);
+      accPolys = booleanPolygons(accPolys, nextPolys, op);
+    }
+    if (!accPolys.length) {
+      showToast(getLang() === 'en'
+        ? 'Boolean result is empty (make sure shapes overlap and are closed).'
+        : 'Rezultat Boolean gol (asigura-te ca formele se suprapun si sunt inchise).');
+      return;
+    }
+    const labels = { union: 'Weld', subtract: 'Subtract', intersect: 'Intersect' };
+    const newObj = createPathObjectFromWorldSubpaths(accPolys, {
+      name: `${labels[op] || 'Boolean'} (${ordered.length})`,
+      layerId: ordered[0].layerId,
+    });
+    if (!newObj) return;
+    if (ordered[0].emb) newObj.emb = { ...ordered[0].emb };
+
+    store.pushHistory();
+    const removeSet = new Set(ordered.map(o => o.id));
+    store.state.objects = store.state.objects.filter(o => !removeSet.has(o.id));
+    store.state.objects.push(newObj);
+    store.state.editor.selectedIds = [newObj.id];
+    store.notify('objects');
+    cad.render();
+    showToast(`${labels[op] || op} aplicat cu succes!`);
+  };
+
+  const breakApartSelection = () => {
+    const sel = store.getSelectedObjects().filter(o => o.type !== 'image' && !o.locked);
+    if (!sel.length) return;
+    const created = [];
+    const replaced = new Set();
+    for (const o of sel) {
+      const worldPolys = getWorldPolylines(o);
+      if (worldPolys.length <= 1) continue;
+      replaced.add(o.id);
+      worldPolys.forEach((sp, idx) => {
+        const part = createPathObjectFromWorldSubpaths([sp], {
+          name: `${o.name || 'Parte'} #${idx + 1}`,
+          layerId: o.layerId,
+        });
+        if (part) {
+          if (o.emb) part.emb = { ...o.emb };
+          created.push(part);
+        }
+      });
+    }
+    if (!created.length) {
+      showToast(getLang() === 'en'
+        ? 'Selected object has only 1 single path (nothing to break apart).'
+        : 'Obiectul selectat are un singur contur (nu are sub-trasee de separat).');
+      return;
+    }
+    store.pushHistory();
+    store.state.objects = store.state.objects.filter(o => !replaced.has(o.id));
+    store.state.objects.push(...created);
+    store.state.editor.selectedIds = created.map(c => c.id);
+    store.notify('objects');
+    cad.render();
+    showToast(`Break Apart: separat in ${created.length} obiecte independente.`);
+  };
+
+  const autoJoinSelection = () => {
+    const sel = store.getSelectedObjects().filter(o => o.type !== 'image' && !o.locked);
+    if (!sel.length) return;
+    const allPolys = [];
+    for (const o of sel) allPolys.push(...getWorldPolylines(o));
+    const joined = autoJoinPolylines(allPolys, 0.5);
+    if (!joined.length) return;
+    const combined = createPathObjectFromWorldSubpaths(joined, {
+      name: sel.length === 1 ? (sel[0].name || 'Traseu') : `Joined (${joined.length})`,
+      layerId: sel[0].layerId,
+    });
+    if (!combined) return;
+    if (sel[0].emb) combined.emb = { ...sel[0].emb };
+
+    store.pushHistory();
+    const removeSet = new Set(sel.map(o => o.id));
+    store.state.objects = store.state.objects.filter(o => !removeSet.has(o.id));
+    store.state.objects.push(combined);
+    store.state.editor.selectedIds = [combined.id];
+    store.notify('objects');
+    cad.render();
+    const closedCount = joined.filter(sp => sp.closed).length;
+    showToast(`Auto-Join: ${joined.length} traseu(e) (${closedCount} inchis(e)).`);
+  };
+
+  const convertSelectionToPaths = () => {
+    const sel = store.getSelectedObjects().filter(o => o.type !== 'image' && o.type !== 'path' && !o.locked);
+    if (!sel.length) {
+      showToast(getLang() === 'en' ? 'Selected objects are already paths.' : 'Obiectele selectate sunt deja trasee vectoriale.');
+      return;
+    }
+    store.pushHistory();
+    const newIds = [];
+    for (const o of sel) {
+      const idx = store.state.objects.findIndex(x => x.id === o.id);
+      const p = convertObjectToEditablePath(o);
+      if (idx >= 0 && p) {
+        if (o.emb) p.emb = { ...o.emb };
+        if (o.groupIds) p.groupIds = [...o.groupIds];
+        store.state.objects[idx] = p;
+        newIds.push(p.id);
+      }
+    }
+    store.state.editor.selectedIds = newIds;
+    store.notify('objects');
+    cad.render();
+    showToast(`Convertit ${newIds.length} obiect(e) la traseu vectorial editabil.`);
+  };
+
+  const doToggleLock = () => {
+    const locked = store.toggleLockSelected();
+    if (locked === null) return;
+    cad.render();
+    showToast(locked
+      ? (getLang() === 'en' ? 'Locked selected shapes (Ctrl+L to unlock).' : 'Selectie blocata (Ctrl+L pentru deblocare).')
+      : (getLang() === 'en' ? 'Unlocked selected shapes.' : 'Selectie deblocata.'));
+  };
+
+  const doInvertSelection = () => {
+    const curSet = new Set(store.state.editor.selectedIds);
+    const inv = store.state.objects
+      .filter(o => !curSet.has(o.id) && store.state.layers[o.layerId]?.show)
+      .map(o => o.id);
+    store.setSelection(inv);
+    cad.render();
+  };
+
+  const doSelectAllOnActiveLayer = () => {
+    const sel = store.getSelectedObjects();
+    const lid = sel.length ? sel[0].layerId : store.state.editor.activeLayerId;
+    const ids = store.state.objects.filter(o => o.layerId === lid).map(o => o.id);
+    store.setSelection(ids);
+    cad.render();
+    showToast(`Selectat ${ids.length} obiect(e) de pe stratul ${lid}.`);
+  };
+
+  $('btn-dist-h')?.addEventListener('click', () => distributeSelection('h'));
+  $('btn-dist-v')?.addEventListener('click', () => distributeSelection('v'));
+  $('btn-bool-weld')?.addEventListener('click', () => runBooleanOp('union'));
+  $('btn-bool-sub')?.addEventListener('click', () => runBooleanOp('subtract'));
+  $('btn-bool-int')?.addEventListener('click', () => runBooleanOp('intersect'));
+  $('btn-break-apart')?.addEventListener('click', breakApartSelection);
+  $('btn-auto-join')?.addEventListener('click', autoJoinSelection);
+  $('btn-lock-sel')?.addEventListener('click', doToggleLock);
+  $('btn-shortcuts')?.addEventListener('click', () => openModal('modal-shortcuts'));
+
+  // Right-Click LightBurn Context Menu
+  const ctxMenu = $('ctx-menu');
+  const closeCtxMenu = () => ctxMenu?.classList.add('hidden');
+  openCanvasContextMenu = (clientX, clientY) => {
+    if (!ctxMenu) return;
+    const sel = store.getSelectedObjects();
+    const hasSel = sel.length > 0;
+    const hasClip = store.state.editor.clipboard.length > 0;
+    const hasGroup = sel.some(o => !!store.getOutermostGroupId(o));
+    const vecCount = sel.filter(o => o.type !== 'image' && !o.locked).length;
+
+    const enableMap = {
+      cut: hasSel, copy: hasSel, paste: hasClip, 'paste-inplace': hasClip, dup: hasSel,
+      group: sel.length >= 2, ungroup: hasGroup, lock: hasSel,
+      weld: vecCount >= 2, subtract: vecCount >= 2, intersect: vecCount >= 2,
+      'break-apart': vecCount >= 1, 'auto-join': vecCount >= 1, 'to-path': vecCount >= 1,
+      'rot-ccw': hasSel, 'rot-cw': hasSel, 'flip-h': hasSel, 'flip-v': hasSel,
+      'select-layer': store.state.objects.length > 0, delete: hasSel,
+    };
+    ctxMenu.querySelectorAll('button[data-ctx]').forEach(b => {
+      b.disabled = enableMap[b.dataset.ctx] === false;
+    });
+    ctxMenu.classList.remove('hidden');
+    const mw = ctxMenu.offsetWidth || 220;
+    const mh = ctxMenu.offsetHeight || 420;
+    const left = Math.min(window.innerWidth - mw - 8, Math.max(8, clientX));
+    const top = Math.min(window.innerHeight - mh - 8, Math.max(8, clientY));
+    ctxMenu.style.left = `${left}px`;
+    ctxMenu.style.top = `${top}px`;
+  };
+
+  ctxMenu?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-ctx]');
+    if (!btn || btn.disabled) return;
+    const act = btn.dataset.ctx;
+    closeCtxMenu();
+    if (act === 'cut') cutSelection();
+    else if (act === 'copy') copySelection();
+    else if (act === 'paste') pasteSelection({ inPlace: false });
+    else if (act === 'paste-inplace') pasteSelection({ inPlace: true });
+    else if (act === 'dup') duplicateSelection();
+    else if (act === 'group') doGroupSelection();
+    else if (act === 'ungroup') doUngroupSelection();
+    else if (act === 'lock') doToggleLock();
+    else if (act === 'weld') runBooleanOp('union');
+    else if (act === 'subtract') runBooleanOp('subtract');
+    else if (act === 'intersect') runBooleanOp('intersect');
+    else if (act === 'break-apart') breakApartSelection();
+    else if (act === 'auto-join') autoJoinSelection();
+    else if (act === 'to-path') convertSelectionToPaths();
+    else if (act === 'rot-ccw') rotateSelectionBy(-90);
+    else if (act === 'rot-cw') rotateSelectionBy(90);
+    else if (act === 'flip-h') $('btn-flip-h').click();
+    else if (act === 'flip-v') $('btn-flip-v').click();
+    else if (act === 'select-layer') doSelectAllOnActiveLayer();
+    else if (act === 'delete') { store.deleteSelected(); cad.render(); }
+  });
+  window.addEventListener('mousedown', (e) => {
+    if (ctxMenu && !ctxMenu.classList.contains('hidden') && !ctxMenu.contains(e.target)) {
+      closeCtxMenu();
+    }
+  });
+
+  // Global Keyboard Shortcuts (Complete LightBurn Design Parity!)
   window.addEventListener('keydown', (e) => {
     const ctrl = e.ctrlKey || e.metaKey;
+    const alt = e.altKey;
     const key = e.key.toLowerCase();
 
-    // Always intercept Ctrl+S / Ctrl+Shift+S / Ctrl+O even when focus is inside an input field!
+    if (e.key === 'Escape') closeCtxMenu();
+    if (e.key === 'F1') { e.preventDefault(); openModal('modal-shortcuts'); return; }
+
+    // Always intercept File shortcuts even when focus is inside an input field!
     if (ctrl && e.shiftKey && key === 's') { e.preventDefault(); saveProjectAs(); return; }
     if (ctrl && key === 's') { e.preventDefault(); saveProjectOverwrite(); return; }
     if (ctrl && key === 'o') { e.preventDefault(); openProjectWithHandle(); return; }
@@ -3181,58 +3527,75 @@ function bindAllActions() {
       return;
     }
 
-    if (ctrl && key === 'z') { e.preventDefault(); store.undo(); cad.render(); }
-    else if (ctrl && (key === 'y' || (e.shiftKey && key === 'z'))) { e.preventDefault(); store.redo(); cad.render(); }
-    else if (ctrl && e.shiftKey && key === 's') { e.preventDefault(); saveProjectAs(); }
-    else if (ctrl && key === 's') { e.preventDefault(); saveProjectOverwrite(); }
-    else if (ctrl && key === 'o') { e.preventDefault(); openProjectWithHandle(); }
-    else if (ctrl && e.shiftKey && key === 'g') { e.preventDefault(); doUngroupSelection(); }
-    else if (ctrl && key === 'g') { e.preventDefault(); doGroupSelection(); }
-    else if (ctrl && key === 'u') { e.preventDefault(); doUngroupSelection(); }
-    else if (ctrl && key === 'd') { e.preventDefault(); duplicateSelection(); }
-    else if (ctrl && key === 'a') {
-      e.preventDefault();
-      store.setSelection(store.state.objects.map(o => o.id));
-      cad.render();
-    } else if (ctrl && key === 'c') {
-      store.state.editor.clipboard = store.getSelectedObjects().map(o => {
-        const c = { ...o };
-        if (o.subpaths) c.subpaths = o.subpaths.map(sp => ({ closed: sp.closed, points: sp.points.map(p => ({ ...p })) }));
-        if (o.emb) c.emb = { ...o.emb };
-        if (o.groupIds) c.groupIds = [...o.groupIds];
-        delete c._previewCanvas;
-        delete c._previewKey;
-        return c;
-      });
-      showToast('Copiat in clipboard.');
-    } else if (ctrl && key === 'v' && store.state.editor.clipboard.length) {
-      const pasted = store.cloneObjectsWithFreshGroups(store.state.editor.clipboard, 12, -12);
-      store.addObjects(pasted);
-      cad.render();
-    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    // Ctrl / Cmd shortcuts
+    if (ctrl) {
+      if (key === 'z' && !e.shiftKey) { e.preventDefault(); store.undo(); cad.render(); }
+      else if (key === 'y' || (e.shiftKey && key === 'z')) { e.preventDefault(); store.redo(); cad.render(); }
+      else if (e.shiftKey && key === 'g') { e.preventDefault(); doUngroupSelection(); }
+      else if (key === 'g') { e.preventDefault(); doGroupSelection(); }
+      else if (key === 'u') { e.preventDefault(); doUngroupSelection(); }
+      else if (key === 'l') { e.preventDefault(); doToggleLock(); }
+      else if (key === 'd') { e.preventDefault(); duplicateSelection(); }
+      else if (key === 'x') { e.preventDefault(); cutSelection(); }
+      else if (key === 'c' && e.shiftKey) { e.preventDefault(); $('btn-center-bed').click(); }
+      else if (key === 'c') { e.preventDefault(); copySelection(); }
+      else if (key === 'v' && e.shiftKey) { e.preventDefault(); pasteSelection({ inPlace: true }); }
+      else if (key === 'v') { e.preventDefault(); pasteSelection({ inPlace: false }); }
+      else if (key === 'a' && e.shiftKey) { e.preventDefault(); store.setSelection([]); cad.render(); }
+      else if (key === 'a') { e.preventDefault(); store.setSelection(store.state.objects.map(o => o.id)); cad.render(); }
+      else if (key === 'i') { e.preventDefault(); doInvertSelection(); }
+      else if (key === 'e') { e.preventDefault(); if (store.state.appMode === 'embroidery') exportEmbroideryFile('jef'); else exportGcode(); }
+      else if (e.shiftKey && key === 'p') { e.preventDefault(); convertSelectionToPaths(); }
+      else if (e.shiftKey && key === 'h') { e.preventDefault(); $('btn-flip-h').click(); }
+      else if (e.shiftKey && key === 'f') { e.preventDefault(); $('btn-flip-v').click(); }
+      else if (e.shiftKey && key === 'n') { e.preventDefault(); $('btn-new').click(); }
+      return;
+    }
+
+    // Alt shortcuts (LightBurn Vector / Boolean / Preview / Paste-in-Place!)
+    if (alt) {
+      if (key === 'v') { e.preventDefault(); pasteSelection({ inPlace: true }); }
+      else if (key === 'w') { e.preventDefault(); runBooleanOp('union'); }
+      else if (key === 's') { e.preventDefault(); runBooleanOp('subtract'); }
+      else if (key === 'i') { e.preventDefault(); runBooleanOp('intersect'); }
+      else if (key === 'b') { e.preventDefault(); breakApartSelection(); }
+      else if (key === 'j') { e.preventDefault(); autoJoinSelection(); }
+      else if (key === 'p') { e.preventDefault(); $('btn-preview').click(); }
+      return;
+    }
+
+    if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
       if (store.state.editor.tool === 'node' && cad.selectedNode) {
         cad.deleteSelectedNode();
       } else {
-        store.deleteSelected();
+        const n = store.deleteSelected();
         cad.render();
+        if (n === 0 && store.getSelectedObjects().some(o => o.locked)) {
+          showToast('Obiect blocat — apasa Ctrl+L pentru a-l debloca.');
+        }
       }
-    } else if (!ctrl) {
-      if (store.state.editor.tool === 'node') {
-        if (key === 's') { cad.smoothSelectedPath(); showToast('Curba netezita.'); return; }
-        if (key === 'c') { cad.toggleCloseSelectedPath(); return; }
-      }
-      if (key === 'v') setTool('select');
-      else if (key === 'n') setTool('node');
-      else if (key === 'l') setTool('line');
-      else if (key === 'r') setTool('rect');
-      else if (key === 'e') setTool('ellipse');
-      else if (key === 'p') setTool('polygon');
-      else if (key === 't') setTool('text');
-      else if (key === 'm') setTool('measure');
-      else if (key === 'h') setTool('pan');
-      else if (key === 'f') cad.fitBed();
+      return;
     }
+
+    // LightBurn quick rotate: , (-90° / Shift -15°) and . (+90° / Shift +15°)
+    if (e.key === ',' || e.key === '<') { e.preventDefault(); rotateSelectionBy(e.shiftKey ? -15 : -90); return; }
+    if (e.key === '.' || e.key === '>') { e.preventDefault(); rotateSelectionBy(e.shiftKey ? 15 : 90); return; }
+
+    if (store.state.editor.tool === 'node') {
+      if (key === 's') { cad.smoothSelectedPath(); showToast('Curba netezita.'); return; }
+      if (key === 'c') { cad.toggleCloseSelectedPath(); return; }
+    }
+    if (key === 'v') setTool('select');
+    else if (key === 'n') setTool('node');
+    else if (key === 'l') setTool('line');
+    else if (key === 'r') setTool('rect');
+    else if (key === 'e') setTool('ellipse');
+    else if (key === 'p') setTool('polygon');
+    else if (key === 't') setTool('text');
+    else if (key === 'm') setTool('measure');
+    else if (key === 'h') setTool('pan');
+    else if (key === 'f') cad.fitBed();
   });
 }
 

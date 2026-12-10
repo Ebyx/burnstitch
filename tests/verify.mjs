@@ -22,6 +22,9 @@ import {
   findNearestSnapPoint,
   findSnapAlongRay,
   inspectGeometryAtPoint,
+  booleanPolygons,
+  autoJoinPolylines,
+  polygonSignedArea,
 } from '../src/geometry.js';
 import { importDXF, importGcode, importLightBurn } from '../src/importers.js';
 import { generateGcode, generateFrameGcode } from '../src/cam.js';
@@ -453,7 +456,44 @@ store.undo();
 store.setSelection(['g1']);
 assert.equal(store.state.editor.selectedIds.length, 2, 'Undo must restore inner group');
 
-console.log('21. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
+console.log('21. Verificare Operatii Design LightBurn (Boolean Weld/Subtract/Intersect, Auto-Join, Lock)...');
+// Two overlapping 20x20 squares: A=[0..20, 0..20] (area 400), B=[10..30, 0..20] (area 400), overlap=[10..20, 0..20] (area 200)
+const sqA = [{ closed: true, points: [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }, { x: 0, y: 20 }] }];
+const sqB = [{ closed: true, points: [{ x: 10, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 20 }, { x: 10, y: 20 }] }];
+const totalAbsArea = (loops) => loops.reduce((s, sp) => s + Math.abs(polygonSignedArea(sp.points)), 0);
+
+const uRes = booleanPolygons(sqA, sqB, 'union');
+assert.equal(uRes.length, 1, 'Union of overlapping squares should be 1 closed loop');
+assert.ok(Math.abs(totalAbsArea(uRes) - 600) < 0.5, `Union area must be ~600mm² (got ${totalAbsArea(uRes).toFixed(2)})`);
+
+const sRes = booleanPolygons(sqA, sqB, 'subtract');
+assert.equal(sRes.length, 1, 'Subtract A-B should be 1 closed loop');
+assert.ok(Math.abs(totalAbsArea(sRes) - 200) < 0.5, `Subtract area must be ~200mm² (got ${totalAbsArea(sRes).toFixed(2)})`);
+
+const iRes = booleanPolygons(sqA, sqB, 'intersect');
+assert.equal(iRes.length, 1, 'Intersect A∩B should be 1 closed loop');
+assert.ok(Math.abs(totalAbsArea(iRes) - 200) < 0.5, `Intersect area must be ~200mm² (got ${totalAbsArea(iRes).toFixed(2)})`);
+
+// Auto-Join 4 separate open edges of a square -> 1 closed loop!
+const joinedSq = autoJoinPolylines([
+  { closed: false, points: [{ x: 0, y: 0 }, { x: 10, y: 0 }] },
+  { closed: false, points: [{ x: 10, y: 10 }, { x: 10, y: 0.1 }] }, // reversed + 0.1mm gap!
+  { closed: false, points: [{ x: 10, y: 10 }, { x: 0, y: 10 }] },
+  { closed: false, points: [{ x: 0, y: 10 }, { x: 0, y: 0 }] },
+], 0.5);
+assert.equal(joinedSq.length, 1, 'Auto-Join should stitch 4 edges into 1 loop');
+assert.equal(joinedSq[0].closed, true, 'Auto-Joined square must be closed');
+
+// Lock protection prevents accidental deletion
+store.state = createInitialState();
+store.addObject({ id: 'lk1', type: 'rect', layerId: 'C02', cx: 50, cy: 50, w: 20, h: 20, rotation: 0 }, true, false);
+assert.equal(store.toggleLockSelected(), true);
+assert.equal(store.deleteSelected(), 0, 'Locked object must NOT be deleted');
+assert.equal(store.state.objects.length, 1);
+assert.equal(store.toggleLockSelected(), false);
+assert.equal(store.deleteSelected(), 1, 'Unlocked object should delete cleanly');
+
+console.log('22. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const openDivs = (html.match(/<div\b/gi) || []).length;
 const closeDivs = (html.match(/<\/div>/gi) || []).length;
