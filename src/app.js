@@ -1595,26 +1595,76 @@ function bindPropertiesBar() {
     cad.render();
   });
 
-  // Alignment Buttons
+  // Alignment Buttons (treats each Group as ONE rigid unit! 1 unit -> aligns to Bed/Hoop; 2+ units -> aligns units to each other; Shift+Click -> aligns whole selection to Bed/Hoop)
   document.querySelectorAll('[data-align]').forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
       const sel = store.getSelectedObjects();
       if (!sel.length) return;
       store.pushHistory();
       const align = btn.dataset.align;
-      const ref = sel.length > 1
-        ? getCombinedBounds(sel)
-        : { minX: 0, maxX: store.state.machine.bedWidth, minY: 0, maxY: store.state.machine.bedHeight, cx: store.state.machine.bedWidth / 2, cy: store.state.machine.bedHeight / 2 };
 
+      // Partition selection into rigid logical units: grouped members share 1 unit, ungrouped objects are 1 unit each
+      const unitMap = new Map();
+      const units = [];
       for (const o of sel) {
-        const ob = getObjectBounds(o);
-        if (align === 'left') o.cx += ref.minX - ob.minX;
-        else if (align === 'right') o.cx += ref.maxX - ob.maxX;
-        else if (align === 'hcenter') o.cx += ref.cx - ob.cx;
-        else if (align === 'bottom') o.cy += ref.minY - ob.minY;
-        else if (align === 'top') o.cy += ref.maxY - ob.maxY;
-        else if (align === 'vcenter') o.cy += ref.cy - ob.cy;
+        const gid = store.getOutermostGroupId(o);
+        if (gid) {
+          if (!unitMap.has(gid)) {
+            const u = { objects: [] };
+            unitMap.set(gid, u);
+            units.push(u);
+          }
+          unitMap.get(gid).objects.push(o);
+        } else {
+          units.push({ objects: [o] });
+        }
       }
+      for (const u of units) u.bounds = getCombinedBounds(u.objects);
+
+      // Workspace reference bounds (Elna Hoop in Embroidery Mode, Laser Bed in Laser Mode)
+      let containerRef;
+      if (store.state.appMode === 'embroidery') {
+        const hoop = ELNA_830L_HOOPS.find(h => h.id === store.state.embroidery.hoopId) || ELNA_830L_HOOPS[1];
+        const cx = store.state.machine.bedWidth / 2;
+        const cy = store.state.machine.bedHeight / 2;
+        containerRef = {
+          minX: cx - hoop.width / 2, maxX: cx + hoop.width / 2, cx,
+          minY: cy - hoop.height / 2, maxY: cy + hoop.height / 2, cy,
+        };
+      } else {
+        containerRef = {
+          minX: 0, maxX: store.state.machine.bedWidth, cx: store.state.machine.bedWidth / 2,
+          minY: 0, maxY: store.state.machine.bedHeight, cy: store.state.machine.bedHeight / 2,
+        };
+      }
+
+      const alignToContainer = e.shiftKey || units.length === 1;
+      if (alignToContainer) {
+        const ref = containerRef;
+        const comb = getCombinedBounds(sel);
+        let dx = 0, dy = 0;
+        if (align === 'left') dx = ref.minX - comb.minX;
+        else if (align === 'right') dx = ref.maxX - comb.maxX;
+        else if (align === 'hcenter') dx = ref.cx - comb.cx;
+        else if (align === 'bottom') dy = ref.minY - comb.minY;
+        else if (align === 'top') dy = ref.maxY - comb.maxY;
+        else if (align === 'vcenter') dy = ref.cy - comb.cy;
+        for (const o of sel) { o.cx += dx; o.cy += dy; }
+      } else {
+        const ref = getCombinedBounds(sel);
+        for (const u of units) {
+          const ub = u.bounds;
+          let dx = 0, dy = 0;
+          if (align === 'left') dx = ref.minX - ub.minX;
+          else if (align === 'right') dx = ref.maxX - ub.maxX;
+          else if (align === 'hcenter') dx = ref.cx - ub.cx;
+          else if (align === 'bottom') dy = ref.minY - ub.minY;
+          else if (align === 'top') dy = ref.maxY - ub.maxY;
+          else if (align === 'vcenter') dy = ref.cy - ub.cy;
+          for (const o of u.objects) { o.cx += dx; o.cy += dy; }
+        }
+      }
+
       store.notify('transform');
       cad.render();
     });
@@ -2296,26 +2346,109 @@ function bindAllActions() {
     showToast(t('lang_switched'));
   });
 
+  let currentProjectFileHandle = null;
+
+  const writeProjectToHandle = async (handle) => {
+    const json = store.serializeProject();
+    const writable = await handle.createWritable();
+    await writable.write(json);
+    await writable.close();
+  };
+
+  const saveProjectAs = async () => {
+    const base = (store.state.projectName || 'proiect').replace(/[^a-z0-9_-]/gi, '_');
+    const suggestedName = base.endsWith('.lburn') ? base : `${base}.lburn`;
+    if (typeof window.showSaveFilePicker === 'function') {
+      try {
+        const handle = await window.showSaveFilePicker({
+          suggestedName,
+          types: [{
+            description: 'BurnStitch Project (.lburn)',
+            accept: { 'application/json': ['.lburn'] },
+          }],
+        });
+        currentProjectFileHandle = handle;
+        store.state.projectName = handle.name.replace(/\.lburn$/i, '');
+        await writeProjectToHandle(handle);
+        showToast(getLang() === 'en'
+          ? `Saved as "${handle.name}" (Ctrl+S will overwrite directly).`
+          : `Salvat ca „${handle.name}” (Ctrl+S va suprascrie direct).`);
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        console.warn('File System Access Save As fallback:', err);
+      }
+    }
+    const json = store.serializeProject();
+    downloadFile(json, suggestedName, 'application/json');
+    showToast(`Proiect salvat ca ${suggestedName}`);
+  };
+
+  const saveProjectOverwrite = async () => {
+    if (currentProjectFileHandle) {
+      try {
+        await writeProjectToHandle(currentProjectFileHandle);
+        showToast(getLang() === 'en'
+          ? `Saved: ${currentProjectFileHandle.name} ✓`
+          : `Salvat: ${currentProjectFileHandle.name} ✓`);
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        console.warn('Overwrite failed, falling back to Save As:', err);
+        currentProjectFileHandle = null;
+      }
+    }
+    await saveProjectAs();
+  };
+
+  const openProjectWithHandle = async () => {
+    if (typeof window.showOpenFilePicker === 'function') {
+      try {
+        const [handle] = await window.showOpenFilePicker({
+          multiple: false,
+          types: [{
+            description: 'Proiecte BurnStitch / LightBurn (.lburn, .lbrn2, .lbrn)',
+            accept: {
+              'application/json': ['.lburn'],
+              'application/xml': ['.lbrn2', '.lbrn'],
+            },
+          }],
+        });
+        const file = await handle.getFile();
+        if (/\.lburn$/i.test(file.name)) {
+          currentProjectFileHandle = handle;
+        } else {
+          currentProjectFileHandle = null;
+        }
+        await handleFiles([file]);
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    $('file-open-project').click();
+  };
+
   $('btn-new').addEventListener('click', () => {
     if (store.state.objects.length && !confirm(t('confirm_new_proj'))) return;
     store.pushHistory();
     store.state.objects = [];
     store.state.editor.selectedIds = [];
     store.state.projectName = 'Proiect Nou';
+    currentProjectFileHandle = null;
     cad.tileOverlay = null;
     store.notify('objects');
     cad.render();
   });
 
-  $('btn-save').addEventListener('click', () => {
-    const json = store.serializeProject();
-    const fname = (store.state.projectName || 'proiect').replace(/[^a-z0-9_-]/gi, '_') + '.lburn';
-    downloadFile(json, fname, 'application/json');
-    showToast(`Proiect salvat ca ${fname}`);
+  $('btn-save').addEventListener('click', (e) => {
+    if (e.shiftKey) saveProjectAs();
+    else saveProjectOverwrite();
   });
 
-  $('btn-open').addEventListener('click', () => $('file-open-project').click());
+  $('btn-open').addEventListener('click', openProjectWithHandle);
   $('file-open-project').addEventListener('change', (e) => {
+    currentProjectFileHandle = null;
     handleFiles(e.target.files);
     e.target.value = '';
   });
@@ -3020,9 +3153,15 @@ function bindAllActions() {
 
   // Global Keyboard Shortcuts
   window.addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
+
+    // Always intercept Ctrl+S / Ctrl+Shift+S / Ctrl+O even when focus is inside an input field!
+    if (ctrl && e.shiftKey && key === 's') { e.preventDefault(); saveProjectAs(); return; }
+    if (ctrl && key === 's') { e.preventDefault(); saveProjectOverwrite(); return; }
+    if (ctrl && key === 'o') { e.preventDefault(); openProjectWithHandle(); return; }
+
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
 
     if (e.key === 'Tab') {
       e.preventDefault();
@@ -3044,6 +3183,9 @@ function bindAllActions() {
 
     if (ctrl && key === 'z') { e.preventDefault(); store.undo(); cad.render(); }
     else if (ctrl && (key === 'y' || (e.shiftKey && key === 'z'))) { e.preventDefault(); store.redo(); cad.render(); }
+    else if (ctrl && e.shiftKey && key === 's') { e.preventDefault(); saveProjectAs(); }
+    else if (ctrl && key === 's') { e.preventDefault(); saveProjectOverwrite(); }
+    else if (ctrl && key === 'o') { e.preventDefault(); openProjectWithHandle(); }
     else if (ctrl && e.shiftKey && key === 'g') { e.preventDefault(); doUngroupSelection(); }
     else if (ctrl && key === 'g') { e.preventDefault(); doGroupSelection(); }
     else if (ctrl && key === 'u') { e.preventDefault(); doUngroupSelection(); }
