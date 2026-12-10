@@ -132,6 +132,22 @@ html, body { height: 100%; overflow: hidden; background: var(--bg-0); color: var
   background: rgba(11, 15, 23, 0.78); color: var(--text-dim); padding: 2px 8px;
   border-radius: 4px; font-size: 10px; border: 1px solid rgba(42, 54, 74, 0.6);
 }
+.canvas-nav-hud {
+  position: absolute; right: 12px; bottom: 7px; z-index: 14;
+  display: inline-flex; align-items: center; gap: 3px;
+  background: rgba(15, 20, 28, 0.9); border: 1px solid var(--border);
+  border-radius: 6px; padding: 3px 4px; backdrop-filter: blur(4px);
+}
+.nav-hud-btn {
+  height: 22px; padding: 0 7px; border-radius: 4px; border: 1px solid transparent;
+  background: transparent; color: var(--text); cursor: pointer;
+  font-size: 11px; font-weight: 600; font-family: inherit;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.nav-hud-btn.icon { width: 22px; padding: 0; font-size: 13px; }
+.nav-hud-btn:hover { background: var(--bg-3); border-color: var(--border-light); }
+.nav-hud-btn.touchpad-on { background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.55); color: #bae6fd; }
+.nav-hud-sep { width: 1px; height: 14px; background: var(--border); margin: 0 1px; }
 
 /* Floating Edge Toggle Handle for Right Dock */
 .edge-toggle-btn {

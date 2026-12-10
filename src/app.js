@@ -1592,6 +1592,7 @@ function bindPropertiesBar() {
   });
   $('inp-grid-step').addEventListener('change', (e) => {
     store.state.editor.gridStep = Math.max(0.5, Number(e.target.value) || 5);
+    cad.render();
   });
 
   // Alignment Buttons
@@ -2486,6 +2487,50 @@ function bindAllActions() {
 
   $('btn-fit-bed').addEventListener('click', () => cad.fitBed());
   $('btn-fit-sel').addEventListener('click', () => cad.fitSelection());
+
+  // Touchpad / Mouse Canvas Navigation Mode + Floating Zoom HUD
+  const NAV_MODE_KEY = 'burnstitch_nav_mode_v1';
+  const navModes = ['auto', 'touchpad', 'mouse'];
+  try {
+    const savedNav = localStorage.getItem(NAV_MODE_KEY);
+    if (navModes.includes(savedNav)) cad.navMode = savedNav;
+  } catch { /* ignore */ }
+
+  const updateNavModeUI = () => {
+    const btn = $('btn-nav-mode');
+    if (!btn) return;
+    if (cad.navMode === 'touchpad') {
+      btn.textContent = '🖐 Touchpad';
+      btn.classList.add('touchpad-on');
+      btn.title = 'Mod Touchpad: 2 degete = Pan, Pinch = Zoom, Sageti = Navigare';
+    } else if (cad.navMode === 'mouse') {
+      btn.textContent = '🖱 Mouse';
+      btn.classList.remove('touchpad-on');
+      btn.title = 'Mod Mouse: Rotita = Zoom, Click Dreapta/Mijloc = Pan, Sageti = Navigare';
+    } else {
+      btn.textContent = '🖐 Auto';
+      btn.classList.add('touchpad-on');
+      btn.title = 'Mod Auto: Pinch = Zoom, 2 degete Touchpad = Pan, Rotita Mouse = Zoom, Sageti = Navigare';
+    }
+  };
+  updateNavModeUI();
+
+  $('btn-nav-mode')?.addEventListener('click', () => {
+    const nextIdx = (navModes.indexOf(cad.navMode) + 1) % navModes.length;
+    cad.navMode = navModes[nextIdx];
+    try { localStorage.setItem(NAV_MODE_KEY, cad.navMode); } catch { /* ignore */ }
+    updateNavModeUI();
+    showToast(
+      cad.navMode === 'touchpad'
+        ? 'Mod Touchpad: 2 degete = Pan, Pinch (strangere) = Zoom, Sageti = Navigare.'
+        : cad.navMode === 'mouse'
+          ? 'Mod Mouse: Rotita = Zoom, Click Dreapta/Mijloc = Pan.'
+          : 'Mod Auto: detecteaza automat Touchpad (2 degete = Pan, Pinch = Zoom) si Mouse.'
+    );
+  });
+  $('btn-zoom-in')?.addEventListener('click', () => cad.zoomBy(1.25));
+  $('btn-zoom-out')?.addEventListener('click', () => cad.zoomBy(1 / 1.25));
+  $('btn-zoom-fit')?.addEventListener('click', () => cad.fitBed());
 
   // Offset Modal
   $('btn-offset').addEventListener('click', () => {

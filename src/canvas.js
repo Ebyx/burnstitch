@@ -41,6 +41,8 @@ export class CadCanvas {
     // Interaction state
     this.mode = null; // null | 'pan' | 'drag' | 'marquee' | 'resize' | 'rotate' | 'draw' | 'polyline' | 'measure'
     this.spacePressed = false;
+    this.navMode = 'auto'; // 'auto' | 'touchpad' | 'mouse'
+    this.snapGuides = null; // { x?: number, y?: number } while dragging onto bed origin/edges
     this.dragStartScreen = null;
     this.dragStartWorld = null;
     this.curWorld = { x: 0, y: 0 };
@@ -449,11 +451,59 @@ export class CadCanvas {
     } else if (this.mode === 'drag') {
       let dx = wRaw.x - this.dragStartWorld.x;
       let dy = wRaw.y - this.dragStartWorld.y;
-      if (store.state.editor.snapToGrid && store.state.editor.gridStep && !alt) {
+      const guides = {};
+      const machine = store.state.machine;
+      const b0 = this.initialBounds;
+
+      if (b0 && !alt) {
+        const edgeTol = Math.max(0.8, 10 / this.zoom);
+        const step = (store.state.editor.snapToGrid && store.state.editor.gridStep) ? store.state.editor.gridStep : 0;
+
+        // X Axis: First check magnetic snap to Bed Origin (X=0) or Right Bed Edge (X=bedWidth)
+        const rawMinX = b0.minX + dx;
+        const rawMaxX = b0.maxX + dx;
+        if (Math.abs(rawMinX - 0) <= edgeTol) {
+          dx = -b0.minX;
+          guides.x = 0;
+        } else if (Math.abs(rawMaxX - machine.bedWidth) <= edgeTol) {
+          dx = machine.bedWidth - b0.maxX;
+          guides.x = machine.bedWidth;
+        } else if (step > 0) {
+          // Snap object's LEFT or RIGHT edge (preferring Left edge) to exact grid lines (0, step, 2*step...)
+          const sMinX = Math.round(rawMinX / step) * step;
+          const sMaxX = Math.round(rawMaxX / step) * step;
+          const dMin = Math.abs(sMinX - rawMinX);
+          const dMax = Math.abs(sMaxX - rawMaxX);
+          dx = dMin <= dMax ? (sMinX - b0.minX) : (sMaxX - b0.maxX);
+          if (Math.abs(b0.minX + dx) < 1e-4) guides.x = 0;
+        }
+
+        // Y Axis: First check magnetic snap to Bed Origin (Y=0) or Top Bed Edge (Y=bedHeight)
+        const rawMinY = b0.minY + dy;
+        const rawMaxY = b0.maxY + dy;
+        if (Math.abs(rawMinY - 0) <= edgeTol) {
+          dy = -b0.minY;
+          guides.y = 0;
+        } else if (Math.abs(rawMaxY - machine.bedHeight) <= edgeTol) {
+          dy = machine.bedHeight - b0.maxY;
+          guides.y = machine.bedHeight;
+        } else if (step > 0) {
+          // Snap object's BOTTOM or TOP edge (preferring Bottom edge) to exact grid lines (0, step, 2*step...)
+          const sMinY = Math.round(rawMinY / step) * step;
+          const sMaxY = Math.round(rawMaxY / step) * step;
+          const dMin = Math.abs(sMinY - rawMinY);
+          const dMax = Math.abs(sMaxY - rawMaxY);
+          dy = dMin <= dMax ? (sMinY - b0.minY) : (sMaxY - b0.maxY);
+          if (Math.abs(b0.minY + dy) < 1e-4) guides.y = 0;
+        }
+      } else if (store.state.editor.snapToGrid && store.state.editor.gridStep && !alt) {
         const step = store.state.editor.gridStep;
         dx = Math.round(dx / step) * step;
         dy = Math.round(dy / step) * step;
       }
+
+      this.snapGuides = (guides.x !== undefined || guides.y !== undefined) ? guides : null;
+
       if (!this._dragHistoryPushed && (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01)) {
         store.pushHistory();
         this._dragHistoryPushed = true;
@@ -506,6 +556,43 @@ export class CadCanvas {
       if (e.key === 'Enter' && this.mode === 'polyline') {
         this._finishPolyline(false);
       }
+
+      // Arrow keys: smooth Canvas Pan/Navigation (Shift = fast pan; Alt+Arrow = micro-nudge selected object)
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (e.altKey) {
+          const sel = store.getSelectedObjects();
+          if (sel.length) {
+            const stepMm = e.shiftKey ? 0.1 : 1.0;
+            const dx = e.key === 'ArrowRight' ? stepMm : e.key === 'ArrowLeft' ? -stepMm : 0;
+            const dy = e.key === 'ArrowUp' ? stepMm : e.key === 'ArrowDown' ? -stepMm : 0;
+            store.pushHistory();
+            for (const o of sel) { o.cx += dx; o.cy += dy; }
+            store.notify('transform');
+            this.render();
+          }
+          return;
+        }
+        const panPx = e.shiftKey ? 180 : 65;
+        if (e.key === 'ArrowLeft') this.panX += panPx;
+        if (e.key === 'ArrowRight') this.panX -= panPx;
+        if (e.key === 'ArrowUp') this.panY += panPx;
+        if (e.key === 'ArrowDown') this.panY -= panPx;
+        this.render();
+        return;
+      }
+
+      // Keyboard Zoom (+ / - / 0) for effortless touchpad-friendly zooming!
+      if ((e.key === '+' || e.key === '=' || e.key === '-') && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        this.zoomBy(e.key === '-' ? 1 / 1.2 : 1.2);
+        return;
+      }
+      if (e.key === '0' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        this.fitBed();
+        return;
+      }
     });
 
     window.addEventListener('keyup', (e) => {
@@ -527,13 +614,38 @@ export class CadCanvas {
       const rect = this.canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      const before = this.screenToWorld(sx, sy);
+
+      // 1. Touchpad Pinch-to-Zoom (Windows Precision Touchpad / macOS sends ctrlKey=true on pinch)
+      if (e.ctrlKey) {
+        const factor = Math.exp(-e.deltaY * 0.008);
+        this.zoomAt(sx, sy, factor);
+        return;
+      }
+
+      // 2. Smart Touchpad Two-Finger Pan vs Discrete Mouse Wheel Zoom
+      const looksLikeTouchpad = e.deltaX !== 0 || (e.deltaMode === 0 && Math.abs(e.deltaY) < 48);
+      const shouldPan = this.navMode === 'touchpad' || (this.navMode === 'auto' && looksLikeTouchpad);
+
+      if (shouldPan) {
+        this.panX -= e.deltaX;
+        this.panY -= e.deltaY;
+        this.render();
+        return;
+      }
+
+      // 3. Mouse Wheel Zoom (with Shift/Alt pan modifiers)
+      if (e.shiftKey) {
+        this.panX -= e.deltaY;
+        this.render();
+        return;
+      }
+      if (e.altKey) {
+        this.panY -= e.deltaY;
+        this.render();
+        return;
+      }
       const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
-      this.zoom = Math.max(0.15, Math.min(40, this.zoom * factor));
-      const after = this.worldToScreen(before.x, before.y);
-      this.panX += sx - after.x;
-      this.panY += sy - after.y;
-      this.render();
+      this.zoomAt(sx, sy, factor);
     }, { passive: false });
 
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -722,6 +834,7 @@ export class CadCanvas {
           store.setSelection(selIds);
         }
         const selObjs = store.getSelectedObjects();
+        this.initialBounds = getCombinedBounds(selObjs);
         this.initialObjStates = selObjs.map(o => ({ id: o.id, cx: o.cx, cy: o.cy }));
         this.dragStartWorld = wRaw;
         this.mode = 'drag';
@@ -946,8 +1059,24 @@ export class CadCanvas {
 
       this.mode = null;
       this.activeHandle = null;
+      this.snapGuides = null;
       this.render();
     });
+  }
+
+  zoomAt(sx, sy, factor) {
+    const before = this.screenToWorld(sx, sy);
+    this.zoom = Math.max(0.15, Math.min(40, this.zoom * factor));
+    const after = this.worldToScreen(before.x, before.y);
+    this.panX += sx - after.x;
+    this.panY += sy - after.y;
+    this.render();
+  }
+
+  zoomBy(factor) {
+    const cx = RULER_SIZE + (this.viewW - RULER_SIZE) / 2;
+    const cy = RULER_SIZE + (this.viewH - RULER_SIZE) / 2;
+    this.zoomAt(cx, cy, factor);
   }
 
   _finishPolyline(closed) {
@@ -1042,37 +1171,47 @@ export class CadCanvas {
       ctx.restore();
     }
 
-    // Adaptive Grid
+    // Adaptive Grid (strictly anchored to exact Bed Origin 0,0 & synced with user Snap step when zoomed in!)
     if (editor.showGrid) {
-      const majorStep = this.zoom < 0.7 ? 100 : this.zoom < 2.2 ? 50 : 10;
-      const minorStep = majorStep / 5;
+      const snapStep = Math.max(0.5, Number(editor.gridStep) || 5);
+      let minorStep, majorStep;
+      if (this.zoom < 0.7) {
+        majorStep = 100; minorStep = 20;
+      } else if (this.zoom < 2.2) {
+        majorStep = 50; minorStep = 10;
+      } else if (snapStep * this.zoom >= 10) {
+        minorStep = snapStep;
+        majorStep = snapStep * (snapStep <= 2 ? 5 : 2);
+      } else {
+        majorStep = 10; minorStep = 2;
+      }
 
-      // Minor grid
+      // Minor grid (crisp half-pixel aligned so (0,0) matches bed border & ruler ticks exactly!)
       if (minorStep * this.zoom >= 6) {
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        for (let x = 0; x <= machine.bedWidth; x += minorStep) {
-          const sx = this.worldToScreen(x, 0).x;
+        for (let x = 0; x <= machine.bedWidth + 1e-6; x += minorStep) {
+          const sx = Math.round(this.worldToScreen(x, 0).x) + 0.5;
           ctx.moveTo(sx, bedY); ctx.lineTo(sx, bedY + bedH);
         }
-        for (let y = 0; y <= machine.bedHeight; y += minorStep) {
-          const sy = this.worldToScreen(0, y).y;
+        for (let y = 0; y <= machine.bedHeight + 1e-6; y += minorStep) {
+          const sy = Math.round(this.worldToScreen(0, y).y) + 0.5;
           ctx.moveTo(bedX, sy); ctx.lineTo(bedX + bedW, sy);
         }
         ctx.stroke();
       }
 
       // Major grid
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      for (let x = 0; x <= machine.bedWidth; x += majorStep) {
-        const sx = this.worldToScreen(x, 0).x;
+      for (let x = 0; x <= machine.bedWidth + 1e-6; x += majorStep) {
+        const sx = Math.round(this.worldToScreen(x, 0).x) + 0.5;
         ctx.moveTo(sx, bedY); ctx.lineTo(sx, bedY + bedH);
       }
-      for (let y = 0; y <= machine.bedHeight; y += majorStep) {
-        const sy = this.worldToScreen(0, y).y;
+      for (let y = 0; y <= machine.bedHeight + 1e-6; y += majorStep) {
+        const sy = Math.round(this.worldToScreen(0, y).y) + 0.5;
         ctx.moveTo(bedX, sy); ctx.lineTo(bedX + bedW, sy);
       }
       ctx.stroke();
@@ -1156,7 +1295,26 @@ export class CadCanvas {
     } else {
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 1.5;
-      ctx.strokeRect(bedX, bedY, bedW, bedH);
+      ctx.strokeRect(Math.round(bedX) + 0.5, Math.round(bedY) + 0.5, Math.round(bedW), Math.round(bedH));
+    }
+
+    // Visual Snap-to-Origin Alignment Guides while dragging!
+    if (this.snapGuides) {
+      ctx.save();
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      if (this.snapGuides.x !== undefined) {
+        const gx = Math.round(this.worldToScreen(this.snapGuides.x, 0).x) + 0.5;
+        ctx.moveTo(gx, RULER_SIZE); ctx.lineTo(gx, h);
+      }
+      if (this.snapGuides.y !== undefined) {
+        const gy = Math.round(this.worldToScreen(0, this.snapGuides.y).y) + 0.5;
+        ctx.moveTo(RULER_SIZE, gy); ctx.lineTo(w, gy);
+      }
+      ctx.stroke();
+      ctx.restore();
     }
 
     // Machine Home Origin Marker (0,0) — Red crosshair (Laser Mode)
@@ -1727,7 +1885,7 @@ export class CadCanvas {
     const maxWx = Math.ceil(this.screenToWorld(w, 0).x / step) * step;
     ctx.textAlign = 'left';
     for (let x = minWx; x <= maxWx; x += step) {
-      const sx = this.worldToScreen(x, 0).x;
+      const sx = Math.round(this.worldToScreen(x, 0).x) + 0.5;
       if (sx < RULER_SIZE) continue;
       ctx.beginPath();
       ctx.moveTo(sx, RULER_SIZE - 8); ctx.lineTo(sx, RULER_SIZE);
@@ -1739,7 +1897,7 @@ export class CadCanvas {
     const minWy = Math.floor(this.screenToWorld(0, h).y / step) * step;
     const maxWy = Math.ceil(this.screenToWorld(0, RULER_SIZE).y / step) * step;
     for (let y = minWy; y <= maxWy; y += step) {
-      const sy = this.worldToScreen(0, y).y;
+      const sy = Math.round(this.worldToScreen(0, y).y) + 0.5;
       if (sy < RULER_SIZE) continue;
       const dispY = machine.originCorner === 'top-left' ? (machine.bedHeight - y) : y;
       ctx.beginPath();
