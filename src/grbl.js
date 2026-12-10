@@ -85,13 +85,30 @@ export class GrblController {
     }
   }
 
-  async connect(baudRate = 115200, existingPort = null) {
+  async connect(baudRate = 115200, existingPort = null, { usbOnly = true } = {}) {
     if (!GrblController.isSupported()) {
       throw new Error('Web Serial API nu este disponibil. Deschide BurnStitch in Google Chrome sau Microsoft Edge (pe http://localhost sau https://).');
     }
 
     try {
-      this.port = existingPort || await navigator.serial.requestPort();
+      if (existingPort) {
+        this.port = existingPort;
+      } else if (usbOnly) {
+        // Filter to real USB-Serial laser chips so Bluetooth headphones/COM ports don't clutter the picker!
+        this.port = await navigator.serial.requestPort({
+          filters: [
+            { usbVendorId: 0x1a86 }, // CH340 / CH341 (Mecpow X5 Pro, Atomstack, Sculpfun, Ortur)
+            { usbVendorId: 0x10c4 }, // Silicon Labs CP2102 / CP2104 (ESP32 / MKS DLC32)
+            { usbVendorId: 0x0403 }, // FTDI FT232R
+            { usbVendorId: 0x2341 }, // Arduino GRBL
+            { usbVendorId: 0x303a }, // Espressif ESP32-S3 native USB
+            { usbVendorId: 0x067b }, // Prolific PL2303
+            { usbVendorId: 0x2e8a }, // Raspberry Pi Pico / RP2040
+          ],
+        });
+      } else {
+        this.port = await navigator.serial.requestPort();
+      }
     } catch (err) {
       if (err?.name === 'NotFoundError') {
         throw new Error('Nu a fost selectat niciun port COM. Verifica cablul USB, porneste laserul si instaleaza driverul CH340 daca nu apare in lista.');
