@@ -65,12 +65,16 @@ html, body { height: 100%; overflow: hidden; background: var(--bg-0); color: var
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .status-pill {
-  display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 12px;
+  display: flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 12px;
   font-size: 11px; font-weight: 600; background: var(--bg-2); border: 1px solid var(--border);
-  white-space: nowrap; flex-shrink: 0;
+  color: var(--text); white-space: nowrap; flex-shrink: 0; cursor: pointer; font-family: inherit;
+  transition: all 0.14s;
 }
+.status-pill.disconnected { border-color: var(--accent); background: rgba(2, 132, 199, 0.18); color: #bae6fd; }
+.status-pill.disconnected:hover { background: var(--accent-dark); color: #fff; }
 .status-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-dim); }
-.status-pill.connected { border-color: var(--green); color: #86efac; }
+.status-pill.disconnected .dot { background: var(--orange); }
+.status-pill.connected { border-color: var(--green); color: #86efac; background: rgba(34, 197, 94, 0.14); }
 .status-pill.connected .dot { background: var(--green); box-shadow: 0 0 6px var(--green); }
 .status-pill.alarm { border-color: var(--red); color: #fca5a5; }
 .status-pill.alarm .dot { background: var(--red); }
@@ -304,6 +308,23 @@ html, body { height: 100%; overflow: hidden; background: var(--bg-0); color: var
 .mat-card.nat-leather { border-left: 3px solid var(--orange); }
 
 /* LASER CONTROL */
+.usb-connect-box {
+  display: flex; flex-direction: column; gap: 5px;
+  background: var(--bg-2); border: 1px solid var(--border); border-radius: 5px; padding: 6px;
+}
+.usb-port-row { display: flex; gap: 4px; align-items: center; }
+#sel-serial-port {
+  flex: 1; min-width: 0; background: var(--bg-0); color: var(--text);
+  border: 1px solid var(--border); border-radius: 4px; padding: 4px 5px; font-size: 11px;
+}
+#sel-serial-baud {
+  width: 72px; background: var(--bg-0); color: var(--text);
+  border: 1px solid var(--border); border-radius: 4px; padding: 4px 4px;
+  font-family: var(--font-mono); font-size: 11px;
+}
+.usb-hint { font-size: 10px; color: var(--text-dim); line-height: 1.3; }
+.usb-hint.warn { color: #fca5a5; }
+
 .pos-readout {
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
   background: var(--bg-0); border: 1px solid var(--border); border-radius: 4px; padding: 6px;

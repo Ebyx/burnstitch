@@ -55,16 +55,64 @@ export class GrblController {
     return typeof navigator !== 'undefined' && 'serial' in navigator;
   }
 
-  async connect(baudRate = 115200) {
+  static formatPortName(port, idx = 0) {
+    const info = typeof port?.getInfo === 'function' ? (port.getInfo() || {}) : {};
+    const vid = info.usbVendorId;
+    const pid = info.usbProductId;
+    const chipNames = {
+      0x1a86: 'CH340 / GRBL (Mecpow)',
+      0x10c4: 'CP2102 / GRBL',
+      0x0403: 'FTDI USB-Serial',
+      0x2341: 'Arduino GRBL',
+      0x303a: 'ESP32 USB-Serial',
+      0x067b: 'Prolific USB-Serial',
+    };
+    if (vid && chipNames[vid]) {
+      return `${chipNames[vid]} (#${idx + 1})`;
+    }
+    if (vid) {
+      return `USB Serial ${vid.toString(16).toUpperCase()}:${(pid || 0).toString(16).toUpperCase()} (#${idx + 1})`;
+    }
+    return `Port Serial #${idx + 1}`;
+  }
+
+  static async listAuthorizedPorts() {
+    if (!GrblController.isSupported()) return [];
+    try {
+      return await navigator.serial.getPorts();
+    } catch {
+      return [];
+    }
+  }
+
+  async connect(baudRate = 115200, existingPort = null) {
     if (!GrblController.isSupported()) {
-      throw new Error('Web Serial API nu este disponibil. Deschide BurnStitch in Google Chrome sau Microsoft Edge (pe http://localhost).');
+      throw new Error('Web Serial API nu este disponibil. Deschide BurnStitch in Google Chrome sau Microsoft Edge (pe http://localhost sau https://).');
     }
 
-    this.port = await navigator.serial.requestPort();
-    await this.port.open({ baudRate: Number(baudRate) || 115200 });
+    try {
+      this.port = existingPort || await navigator.serial.requestPort();
+    } catch (err) {
+      if (err?.name === 'NotFoundError') {
+        throw new Error('Nu a fost selectat niciun port COM. Verifica cablul USB, porneste laserul si instaleaza driverul CH340 daca nu apare in lista.');
+      }
+      throw err;
+    }
+
+    const baud = Number(baudRate) || 115200;
+    try {
+      await this.port.open({ baudRate: baud });
+    } catch (err) {
+      this.port = null;
+      if (err?.name === 'NetworkError' || err?.name === 'InvalidStateError') {
+        throw new Error('Portul COM nu poate fi deschis (este deja ocupat de LightBurn / LaserGRBL sau cablul s-a deconectat). Inchide alte programe de laser si incearca din nou.');
+      }
+      throw err;
+    }
+
     this.connected = true;
     this.writer = this.port.writable.getWriter();
-    this.onLog('sys', `Conectat prin USB Serial la ${baudRate} baud.`);
+    this.onLog('sys', `Conectat prin USB Serial (${GrblController.formatPortName(this.port)}) la ${baud} baud.`);
 
     this._startReadLoop();
     this._startPolling();

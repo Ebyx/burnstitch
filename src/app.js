@@ -1945,7 +1945,7 @@ function updateLaserStatusUI() {
   pill.classList.remove('connected', 'disconnected', 'alarm');
   if (!laser.connected) {
     pill.classList.add('disconnected');
-    text.textContent = t('tb_offline');
+    text.textContent = getLang() === 'en' ? 'Connect USB' : 'Conecteaza USB';
     $('btn-connect').textContent = t('btn_connect');
     $('btn-connect').className = 'btn primary full';
   } else if (laser.state === 'Alarm') {
@@ -2602,21 +2602,95 @@ function bindAllActions() {
     showToast('Setarile masinii au fost salvate.');
   });
 
-  // Laser USB Connect & Job Controls
-  $('btn-connect').addEventListener('click', async () => {
+  // Laser USB Connect, Port COM Selector & Job Controls
+  let authorizedSerialPorts = [];
+  const refreshSerialPorts = async () => {
+    const sel = $('sel-serial-port');
+    const hint = $('usb-hint');
+    if (!sel) return;
+    if (!GrblController.isSupported()) {
+      sel.innerHTML = `<option value="new">Web Serial indisponibil</option>`;
+      if (hint) {
+        hint.classList.add('warn');
+        hint.textContent = '⚠ Deschide BurnStitch in Google Chrome sau Microsoft Edge pentru conectare USB COM.';
+      }
+      return;
+    }
+    authorizedSerialPorts = await GrblController.listAuthorizedPorts();
+    const prevVal = sel.value;
+    sel.innerHTML = '';
+    authorizedSerialPorts.forEach((p, idx) => {
+      const opt = document.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = GrblController.formatPortName(p, idx);
+      sel.appendChild(opt);
+    });
+    const optNew = document.createElement('option');
+    optNew.value = 'new';
+    optNew.textContent = getLang() === 'en' ? '+ Choose COM port (USB)...' : '+ Alege port COM (USB)...';
+    sel.appendChild(optNew);
+    if (authorizedSerialPorts.length && prevVal !== 'new' && Number(prevVal) < authorizedSerialPorts.length) {
+      sel.value = prevVal;
+    } else if (authorizedSerialPorts.length) {
+      sel.value = '0';
+    } else {
+      sel.value = 'new';
+    }
+  };
+
+  if ($('sel-serial-baud')) {
+    $('sel-serial-baud').value = String(store.state.machine.baudRate || 115200);
+    $('sel-serial-baud').addEventListener('change', (e) => {
+      store.state.machine.baudRate = Number(e.target.value) || 115200;
+      store.saveMachineSettings();
+    });
+  }
+  $('btn-refresh-ports')?.addEventListener('click', async () => {
+    await refreshSerialPorts();
+    showToast(authorizedSerialPorts.length
+      ? `${authorizedSerialPorts.length} port(uri) USB autorizat(e). Apasa Conecteaza pentru a alege un port nou.`
+      : 'Apasa Conecteaza USB ca Chrome/Edge sa afiseze porturile COM disponibile.');
+  });
+  if (GrblController.isSupported() && navigator.serial?.addEventListener) {
+    navigator.serial.addEventListener('connect', refreshSerialPorts);
+    navigator.serial.addEventListener('disconnect', refreshSerialPorts);
+  }
+  refreshSerialPorts();
+
+  const toggleLaserUsbConnection = async (forceNewPort = false) => {
     if (grbl.connected) {
       await grbl.disconnect();
       return;
     }
+    const baud = Number($('sel-serial-baud')?.value) || store.state.machine.baudRate || 115200;
+    store.state.machine.baudRate = baud;
+    const selVal = $('sel-serial-port')?.value;
+    const chosenPort = (!forceNewPort && selVal && selVal !== 'new')
+      ? authorizedSerialPorts[Number(selVal)] || null
+      : null;
     try {
-      await grbl.connect(store.state.machine.baudRate);
+      await grbl.connect(baud, chosenPort);
       store.state.laser.connected = true;
       store.state.laser.state = 'Idle';
+      await refreshSerialPorts();
       updateLaserStatusUI();
       showToast('Laser GRBL conectat prin USB!');
     } catch (err) {
       appendConsole('err', err.message);
-      showToast(err.message, 4500);
+      showToast(err.message, 5200);
+    }
+  };
+
+  $('btn-connect').addEventListener('click', () => toggleLaserUsbConnection(false));
+
+  // Make the top-bar status pill directly clickable so Connect USB is always 1 click away!
+  $('status-pill')?.addEventListener('click', () => {
+    if (store.state.appMode !== 'laser') return;
+    if (!uiLayout.showRight) uiLayout.showRight = true;
+    if (uiLayout.compactMode) activateCompactTab('laser');
+    applyUiLayout();
+    if (!grbl.connected) {
+      toggleLaserUsbConnection(false);
     }
   });
 

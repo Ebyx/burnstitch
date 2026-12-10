@@ -64,10 +64,10 @@
           <button id="btn-zen-mode" class="tb-btn icon-only" title="Focus Mode (F2)">⤢</button>
           <button id="btn-fullscreen" class="tb-btn icon-only" data-i18n-title="tb_fullscreen_title" title="Ecran complet (Fullscreen)">⛶</button>
         </div>
-        <div id="status-pill" class="status-pill disconnected laser-only" title="GRBL Connection Status">
+        <button type="button" id="status-pill" class="status-pill disconnected laser-only" title="Click pentru conectare / selectare port USB COM (GRBL)">
           <span class="dot"></span>
-          <span id="status-text" data-i18n="tb_offline">Offline</span>
-        </div>
+          <span id="status-text">Conecteaza USB</span>
+        </button>
       </div>
     </header>
 
@@ -448,8 +448,21 @@
           <div class="tab-pane active" id="ltab-laser">
             <!-- LASER MACHINE CONTROLS (Mecpow X5 Pro) -->
             <div id="laser-machine-box" style="display:flex;flex-direction:column;gap:7px;">
-            <div class="usb-row">
+            <div class="usb-connect-box">
+              <div class="usb-port-row">
+                <select id="sel-serial-port" title="Selecteaza portul USB / COM al laserului">
+                  <option value="new">+ Alege port COM (USB)...</option>
+                </select>
+                <select id="sel-serial-baud" title="Viteza seriala (Baud Rate — 115200 pentru Mecpow X5 Pro)">
+                  <option value="115200" selected>115200</option>
+                  <option value="250000">250000</option>
+                  <option value="57600">57600</option>
+                  <option value="9600">9600</option>
+                </select>
+                <button type="button" id="btn-refresh-ports" class="mini-btn" title="Reimprospateaza lista de porturi USB">🔄</button>
+              </div>
               <button id="btn-connect" class="btn primary full" data-i18n="btn_connect">🔌 Conecteaza Laser USB (GRBL)</button>
+              <div id="usb-hint" class="usb-hint">Chrome/Edge • 115200 baud • Porneste laserul si alege portul COM (CH340)</div>
             </div>
 
             <div class="pos-readout">
