@@ -17,6 +17,7 @@ import {
 } from './geometry.js';
 import { getLang } from './i18n.js';
 import { ELNA_830L_HOOPS, resolveObjectEmb } from './embroidery.js';
+import { getOriginAnchor } from './cam.js';
 import { buildVectorText } from './font.js';
 import { processRasterImage } from './importers.js';
 
@@ -1170,21 +1171,43 @@ export class CadCanvas {
       ctx.moveTo(homePos.x, homePos.y - 8); ctx.lineTo(homePos.x, homePos.y + 8);
       ctx.stroke();
 
-      // LightBurn-style Green Square User Origin Marker
-      const uo = store.state.job.userOrigin;
-      if (uo && (store.state.job.startFrom === 'user' || uo.x !== 0 || uo.y !== 0)) {
-        const uy = machine.originCorner === 'top-left' ? (machine.bedHeight - uo.y) : uo.y;
-        const up = this.worldToScreen(uo.x, uy);
+      // LightBurn-style Green Square Origin Marker:
+      // In 'current' / 'user' mode, automatically anchors on the active design's Job Origin (Bottom-Left by default!),
+      // instead of staying stuck at (0,0) of the 600x600 bed!
+      const job = store.state.job;
+      const activeLaserObjs = objects.filter(o => {
+        const l = layers[o.layerId];
+        return l && !l.isTool && l.show && l.output;
+      });
+      if (job.startFrom !== 'absolute' && activeLaserObjs.length) {
+        const b = getCombinedBounds(activeLaserObjs);
+        const anc = getOriginAnchor(b, job.jobOrigin || 'bl');
+        const ap = this.worldToScreen(anc.x, anc.y);
         ctx.save();
         ctx.fillStyle = '#22c55e';
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.5;
-        ctx.fillRect(up.x - 5, up.y - 5, 10, 10);
-        ctx.strokeRect(up.x - 5, up.y - 5, 10, 10);
+        ctx.lineWidth = 1.6;
+        ctx.fillRect(ap.x - 5.5, ap.y - 5.5, 11, 11);
+        ctx.strokeRect(ap.x - 5.5, ap.y - 5.5, 11, 11);
         ctx.font = 'bold 10px monospace';
         ctx.fillStyle = '#86efac';
         ctx.textAlign = 'left';
-        ctx.fillText('Origin', up.x + 8, up.y + 3);
+        ctx.fillText('Origin', ap.x + 8, ap.y + 3);
+        ctx.restore();
+      }
+      // If User Origin was explicitly saved on the bed, show a subtle secondary marker too
+      const uo = job.userOrigin;
+      if (job.startFrom === 'user' && uo && (uo.x !== 0 || uo.y !== 0)) {
+        const uy = machine.originCorner === 'top-left' ? (machine.bedHeight - uo.y) : uo.y;
+        const up = this.worldToScreen(uo.x, uy);
+        ctx.save();
+        ctx.strokeStyle = '#22c55e';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(up.x - 4, up.y - 4, 8, 8);
+        ctx.font = '10px monospace';
+        ctx.fillStyle = '#86efac';
+        ctx.textAlign = 'left';
+        ctx.fillText(`UO (${uo.x.toFixed(0)},${uo.y.toFixed(0)})`, up.x + 7, up.y + 3);
         ctx.restore();
       }
     }

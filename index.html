@@ -483,6 +483,12 @@
               <button id="btn-frame-hull" class="btn" data-i18n="btn_frame_hull">⬠ Frame (Contur)</button>
             </div>
 
+            <div class="frame-fire-row" title="Aprinde raza laser la putere mica (1-5%) in timpul operatiunii Frame">
+              <label class="chk-row"><input type="checkbox" id="chk-frame-fire" checked /> <span>🔥 Raza Frame</span></label>
+              <input type="range" id="inp-frame-power" min="1" max="5" step="0.5" value="2" />
+              <strong id="lbl-frame-power">2.0%</strong>
+            </div>
+
             <div class="ext-gcode-bar">
               <button id="btn-run-gcode-file" class="btn full" data-i18n="btn_run_gcode">📄 Incarca / Ruleaza G-code (.nc / .gcode)</button>
               <div id="ext-gcode-box" class="ext-gcode-box hidden">
@@ -512,9 +518,9 @@
               <div class="origin-left">
                 <label><span data-i18n="lbl_start_from">Porneste de la:</span>
                   <select id="sel-start-from">
-                    <option value="absolute" data-i18n="opt_abs">Coordonate Absolute</option>
-                    <option value="current" data-i18n="opt_cur">Pozitia Curenta</option>
+                    <option value="current" selected data-i18n="opt_cur">Pozitia Curenta (Stanga-Jos Model)</option>
                     <option value="user" data-i18n="opt_usr">Origine Utilizator</option>
+                    <option value="absolute" data-i18n="opt_abs">Coordonate Absolute (Masa 600×600)</option>
                   </select>
                 </label>
                 <div class="chk-stack">
@@ -731,7 +737,7 @@
           </select>
         </label>
         <label><span data-i18n="mod_travel">Viteza rapida (mm/min)</span> <input type="number" id="ms-travel" min="500" max="28000" /></label>
-        <label><span data-i18n="mod_frame_pwr">Putere Frame (%)</span> <input type="number" id="ms-frame-power" min="0" max="10" step="0.2" /></label>
+        <label><span data-i18n="mod_frame_pwr">Putere Frame (1–5%)</span> <input type="number" id="ms-frame-power" min="1" max="5" step="0.5" /></label>
         <label><span data-i18n="mod_frame_spd">Viteza Frame (mm/min)</span> <input type="number" id="ms-frame-speed" min="200" max="15000" /></label>
         <label><span data-i18n="mod_baud">Baud Rate USB</span>
           <select id="ms-baud">

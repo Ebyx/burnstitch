@@ -16,7 +16,7 @@ function fmt(n) {
   return v.toFixed(3).replace(/\.?0+$/, '') || '0';
 }
 
-function getOriginAnchor(bounds, jobOrigin) {
+export function getOriginAnchor(bounds, jobOrigin = 'bl') {
   const mapX = { l: bounds.minX, c: bounds.cx, r: bounds.maxX };
   const mapY = { b: bounds.minY, m: bounds.cy, t: bounds.maxY };
   const yKey = jobOrigin[0] || 'b';
@@ -408,7 +408,9 @@ export function generateFrameGcode(state, { hull = false } = {}) {
   const bounds = getCombinedBounds(active);
   const mapPt = makeCoordMapper(bounds, machine, job);
   const sMax = Math.max(1, Number(machine.sMax) || 1000);
-  const frameS = Math.round((Math.max(0, Math.min(10, Number(machine.framePower) || 0)) / 100) * sMax);
+  const fireEnabled = machine.frameFire !== false;
+  const clampedPct = Math.max(1, Math.min(5, Number(machine.framePower) || 2.0));
+  const frameS = fireEnabled ? Math.max(1, Math.round((clampedPct / 100) * sMax)) : 0;
   const frameF = Math.max(100, Number(machine.frameSpeed) || 2000);
   const useRelative = job.startFrom === 'current';
 
@@ -450,11 +452,13 @@ export function generateFrameGcode(state, { hull = false } = {}) {
 
   move(mapped[0], false);
   if (frameS > 0) cmds.push(`M3 S${frameS}`);
-  for (let i = 1; i < mapped.length; i++) move(mapped[i], true);
-  move(mapped[0], true);
+  for (let i = 1; i < mapped.length; i++) move(mapped[i], frameS > 0);
+  move(mapped[0], frameS > 0);
   cmds.push('M5');
-  if (useRelative && Math.hypot(curX, curY) > 1e-3) {
-    cmds.push(`G0 X${fmt(-curX)} Y${fmt(-curY)}`);
+  if (useRelative) {
+    if (Math.hypot(curX, curY) > 1e-3) {
+      cmds.push(`G0 X${fmt(-curX)} Y${fmt(-curY)}`);
+    }
     cmds.push('G90');
   }
   return cmds;

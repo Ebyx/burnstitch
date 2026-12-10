@@ -105,9 +105,19 @@ const parsed = parseGcodeToSegments(cam.gcode, state.machine.sMax);
 const burnSegs = parsed.segments.filter(s => !s.rapid);
 assert.ok(burnSegs.length > 50, `Expected >50 parsed burn segments, got ${burnSegs.length}`);
 
+assert.equal(state.job.startFrom, 'current', 'Default startFrom should be current (bottom-left of design)');
+assert.equal(state.job.jobOrigin, 'bl', 'Default jobOrigin should be bottom-left (bl)');
+state.machine.framePower = 3.0;
+state.machine.frameFire = true;
 const frameBox = generateFrameGcode(state, { hull: false });
 const frameHull = generateFrameGcode(state, { hull: true });
 assert.ok(frameBox.length >= 7 && frameHull.length >= 7, 'Framing G-code should be generated');
+assert.ok(frameBox.includes('M3 S30'), 'Frame with 3% power (sMax=1000) must fire M3 S30');
+assert.equal(frameBox[frameBox.length - 1], 'G90', 'Relative framing must always restore G90 mode');
+state.machine.frameFire = false;
+const frameNoFire = generateFrameGcode(state, { hull: false });
+assert.ok(!frameNoFire.some(c => c.startsWith('M3')), 'Frame with beam OFF must not emit M3');
+state.machine.frameFire = true;
 
 console.log('7. Verificare profil Mecpow X5 Pro 30W & Piele naturala/sintetica PU...');
 assert.equal(state.machine.bedWidth, 600);

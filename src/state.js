@@ -135,7 +135,8 @@ export function createInitialState() {
       laserMode: 'M4',     // 'M4' (dynamic power) | 'M3' (constant power)
       airAssistCmd: 'M7',  // 'M7' (Mecpow X5 Pro / Mist) | 'M8' (Standard GRBL / Flood)
       travelSpeed: 8000,   // mm/min (for time estimation)
-      framePower: 1.0,     // % (low power for 30W/33W diode framing!)
+      frameFire: true,     // turn on low-power spotting beam while framing
+      framePower: 2.0,     // % (1-5% visible spotting beam for 30W/33W diode framing!)
       frameSpeed: 3000,    // mm/min
       firePower: 1.0,      // %
       baudRate: 115200,
@@ -145,7 +146,7 @@ export function createInitialState() {
       cutInnerFirst: true,
     },
     job: {
-      startFrom: 'absolute', // 'absolute' | 'current' | 'user'
+      startFrom: 'current',  // 'current' (auto bottom-left of model) | 'user' | 'absolute'
       jobOrigin: 'bl',       // tl, tc, tr, ml, mc, mr, bl, bc, br
       userOrigin: { x: 0, y: 0 },
     },

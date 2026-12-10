@@ -2144,6 +2144,18 @@ async function handleFiles(fileList) {
       showToast(`Eroare import ${file.name}: ${err.message}`, 4000);
     }
   }
+  // Automatically anchor Origin to Bottom-Left of any newly opened/imported design!
+  if (store.state.objects.length) {
+    store.state.job.jobOrigin = 'bl';
+    if (store.state.job.startFrom === 'absolute') {
+      store.state.job.startFrom = 'current';
+    }
+    if ($('sel-start-from')) $('sel-start-from').value = store.state.job.startFrom;
+    document.querySelectorAll('#job-origin-grid button').forEach(b => {
+      b.classList.toggle('active', b.dataset.origin === 'bl');
+    });
+    cad.render();
+  }
 }
 
 // ---------- Modals ----------
@@ -2594,7 +2606,11 @@ function bindAllActions() {
     m.laserMode = $('ms-lasermode').value;
     m.airAssistCmd = $('ms-aircmd').value === 'M8' ? 'M8' : 'M7';
     m.travelSpeed = Math.max(500, Number($('ms-travel').value) || 8000);
-    m.framePower = Math.max(0, Math.min(10, Number($('ms-frame-power').value) || 1.0));
+    m.framePower = Math.max(1, Math.min(5, Number($('ms-frame-power').value) || 2.0));
+    if ($('inp-frame-power')) {
+      $('inp-frame-power').value = String(m.framePower);
+      $('lbl-frame-power').textContent = `${m.framePower.toFixed(1)}%`;
+    }
     m.frameSpeed = Math.max(200, Number($('ms-frame-speed').value) || 3000);
     m.baudRate = Number($('ms-baud').value) || 115200;
     m.startGcode = $('ms-start-gcode').value;
@@ -2729,6 +2745,31 @@ function bindAllActions() {
     await grbl.streamGcode(cmds);
   });
 
+  // Frame Laser Beam Toggle + Power Slider (1% - 5%)
+  const syncFrameFireUI = () => {
+    const pwr = Math.max(1, Math.min(5, Number(store.state.machine.framePower) || 2.0));
+    store.state.machine.framePower = pwr;
+    if ($('chk-frame-fire')) $('chk-frame-fire').checked = store.state.machine.frameFire !== false;
+    if ($('inp-frame-power')) {
+      $('inp-frame-power').value = String(pwr);
+      $('inp-frame-power').disabled = store.state.machine.frameFire === false;
+    }
+    if ($('lbl-frame-power')) {
+      $('lbl-frame-power').textContent = store.state.machine.frameFire === false ? 'OFF' : `${pwr.toFixed(1)}%`;
+    }
+  };
+  syncFrameFireUI();
+  $('chk-frame-fire')?.addEventListener('change', (e) => {
+    store.state.machine.frameFire = e.target.checked;
+    syncFrameFireUI();
+    store.saveMachineSettings();
+  });
+  $('inp-frame-power')?.addEventListener('input', (e) => {
+    store.state.machine.framePower = Math.max(1, Math.min(5, Number(e.target.value) || 2.0));
+    syncFrameFireUI();
+    store.saveMachineSettings();
+  });
+
   // Job Origin & LightBurn-style User Origin (Set Origin / Go to Origin / Clear)
   const updateUserOriginUI = () => {
     const uo = store.state.job.userOrigin || { x: 0, y: 0 };
@@ -2786,6 +2827,7 @@ function bindAllActions() {
   $('btn-laser-go-origin').addEventListener('click', doGoToUserOrigin);
   $('btn-laser-clear-origin').addEventListener('click', doClearUserOrigin);
 
+  $('sel-start-from').value = store.state.job.startFrom || 'current';
   $('sel-start-from').addEventListener('change', (e) => {
     store.state.job.startFrom = e.target.value;
     cad.render();
@@ -2801,6 +2843,7 @@ function bindAllActions() {
       document.querySelectorAll('#job-origin-grid button').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       store.state.job.jobOrigin = btn.dataset.origin;
+      cad.render();
     });
   });
 
