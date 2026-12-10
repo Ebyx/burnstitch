@@ -25,14 +25,14 @@ export const MATERIAL_PRESETS = [
   { id: 'nat-leather-15-cut', category: 'Piele', name: 'Piele naturala 1–1.5mm — Taiere', mode: 'line', speed: 750, maxPower: 75, minPower: 10, passes: 1, kerf: 0.08, airAssist: true, note: 'Air Assist activat pentru margini curate' },
   { id: 'nat-leather-2-cut',  category: 'Piele', name: 'Piele naturala 2–2.5mm — Taiere', mode: 'line', speed: 450, maxPower: 80, minPower: 10, passes: 1, kerf: 0.10, airAssist: true, note: 'Sau 2 treceri la 800 mm/min pentru zero arsura' },
   { id: 'nat-leather-35-cut', category: 'Piele', name: 'Piele naturala groasa 3–4mm — Taiere', mode: 'line', speed: 300, maxPower: 90, minPower: 10, passes: 2, kerf: 0.10, airAssist: true, note: 'Curea / talpa; 2 treceri curate' },
-  { id: 'nat-leather-fill',   category: 'Piele', name: 'Piele naturala — Gravare Fill', mode: 'fill', speed: 4200, maxPower: 18, minPower: 5, passes: 1, lineInterval: 0.10, overscan: 3.0, airAssist: true, note: 'Contrast maro cald fara deformare' },
+  { id: 'nat-leather-fill',   category: 'Piele', name: 'Piele naturala — Gravare Fill', mode: 'fill', speed: 4200, maxPower: 18, minPower: 5, passes: 1, lineInterval: 0.10, overscan: 3.0, airAssist: false, note: 'Contrast maro cald fara deformare' },
   { id: 'nat-leather-line',   category: 'Piele', name: 'Piele naturala — Gravare Linie / Contur', mode: 'line', speed: 3500, maxPower: 16, minPower: 5, passes: 1, kerf: 0, airAssist: true },
   { id: 'nat-leather-img',    category: 'Piele', name: 'Piele naturala — Foto Raster (Dither)', mode: 'image', speed: 4500, maxPower: 22, minPower: 0, passes: 1, dpi: 254, dither: 'atkinson', overscan: 3.0, airAssist: true },
 
   // --- PIELE SINTETICA PU (FARA PVC!) ---
   { id: 'pu-leather-15-cut',  category: 'Piele', name: 'Piele sintetica PU 1–1.5mm — Taiere', mode: 'line', speed: 900, maxPower: 65, minPower: 5, passes: 1, kerf: 0.08, airAssist: true, note: 'DOAR PU (poliuretan) — FARA PVC!' },
   { id: 'pu-leather-2-cut',   category: 'Piele', name: 'Piele sintetica PU 2mm — Taiere', mode: 'line', speed: 600, maxPower: 75, minPower: 5, passes: 1, kerf: 0.08, airAssist: true, note: 'DOAR PU (poliuretan) — FARA PVC!' },
-  { id: 'pu-leather-fill',    category: 'Piele', name: 'Piele sintetica PU — Gravare Fill', mode: 'fill', speed: 4800, maxPower: 14, minPower: 3, passes: 1, lineInterval: 0.10, overscan: 3.0, airAssist: true, note: 'Putere redusa ca sa nu topeasca stratul PU' },
+  { id: 'pu-leather-fill',    category: 'Piele', name: 'Piele sintetica PU — Gravare Fill', mode: 'fill', speed: 4800, maxPower: 14, minPower: 3, passes: 1, lineInterval: 0.10, overscan: 3.0, airAssist: false, note: 'Putere redusa ca sa nu topeasca stratul PU' },
   { id: 'pu-leather-line',    category: 'Piele', name: 'Piele sintetica PU — Gravare Linie', mode: 'line', speed: 4000, maxPower: 12, minPower: 3, passes: 1, kerf: 0, airAssist: true, note: 'DOAR PU — FARA PVC!' },
 
   // --- LEMN & PLACAJ (Mecpow X5 Pro 30W/33W) ---
@@ -81,7 +81,7 @@ export function createDefaultLayer(paletteItem, order = 0) {
     crossHatch: false,
     bidirectional: true,
     overscan: 2.5,                           // mm
-    airAssist: false,
+    airAssist: (paletteItem.defaultMode || 'line') === 'line', // ON for Line/Cut, OFF for Fill/Image
     // Raster / Image settings
     dpi: 254,                                // dots per inch (254 dpi = 0.1mm/px)
     dither: 'floyd',                         // 'floyd' | 'atkinson' | 'jarvis' | 'threshold' | 'grayscale'

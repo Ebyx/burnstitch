@@ -126,7 +126,8 @@ console.log('7. Verificare profil Mecpow X5 Pro 30W & Piele naturala/sintetica P
 assert.equal(state.machine.bedWidth, 600);
 assert.equal(state.machine.bedHeight, 600);
 assert.equal(state.machine.airAssistCmd, 'M7', 'Mecpow X5 Pro should default to M7 Air Assist');
-state.layers.C02.airAssist = true;
+assert.equal(state.layers.C02.airAssist, true, 'Line/Cut layer (C02) should default to Air Assist ON');
+assert.equal(state.layers.C03.airAssist, false, 'Fill layer (C03) should default to Air Assist OFF');
 const gcM7 = generateGcode(state).gcode;
 assert.ok(gcM7.includes('\nM7\n'), 'G-code must emit M7 when airAssistCmd is M7');
 state.machine.airAssistCmd = 'M8';

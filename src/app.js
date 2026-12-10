@@ -725,7 +725,12 @@ function bindLayerEditor() {
       const layer = store.state.layers[store.state.editor.activeLayerId];
       if (!layer || layer.isTool) return;
       layer[prop] = isCheck ? el.checked : (isNum ? Number(el.value) : el.value);
+      if (prop === 'mode') {
+        // Default Air Assist ON for Line (cutting) and OFF for Fill / Image
+        layer.airAssist = layer.mode === 'line';
+      }
       renderLayersPanel();
+      renderQualityAdvisor();
       cad.render();
     });
   };
