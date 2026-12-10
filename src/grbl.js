@@ -381,6 +381,7 @@ export class GrblController {
       this.queueIdx++;
       this.inFlightLengths.push(byteLen);
       this.inFlightBytes += byteLen;
+      if (this.queue.length <= 25) this.onLog('tx', nextCmd);
       try {
         await this.sendRaw(nextCmd + '\n');
       } catch (err) {
@@ -472,14 +473,16 @@ export class GrblController {
     await this.sendLine('G92 X0 Y0');
   }
 
-  async fireLaser(on, powerPercent = 1.5, sMax = 1000) {
+  async fireLaser(on, powerPercent = 2.0, sMax = 1000) {
     if (!this.connected) return;
     if (on) {
       const s = Math.max(1, Math.round((Math.min(10, powerPercent) / 100) * sMax));
-      await this.sendLine(`M3 S${s}`);
+      // GRBL 1.1 ($32=1 Laser Mode) requires G1 modal motion BEFORE M3 so the spotting beam turns ON!
       await this.sendLine('G1 F100');
+      await this.sendLine(`M3 S${s}`);
     } else {
       await this.sendLine('M5');
+      await this.sendLine('G0');
     }
   }
 }

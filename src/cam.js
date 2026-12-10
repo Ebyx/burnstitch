@@ -450,11 +450,18 @@ export function generateFrameGcode(state, { hull = false } = {}) {
     curX = p.x; curY = p.y;
   };
 
-  move(mapped[0], false);
-  if (frameS > 0) cmds.push(`M3 S${frameS}`);
+  if (!useRelative || Math.hypot(mapped[0].x, mapped[0].y) > 1e-4) {
+    move(mapped[0], false);
+  }
+  if (frameS > 0) {
+    // Enter G1 modal state BEFORE M3 so GRBL 1.1 ($32=1 Laser Mode) activates the diode beam reliably!
+    cmds.push(`G1 F${frameF}`);
+    cmds.push(`M3 S${frameS}`);
+  }
   for (let i = 1; i < mapped.length; i++) move(mapped[i], frameS > 0);
   move(mapped[0], frameS > 0);
   cmds.push('M5');
+  cmds.push('G0');
   if (useRelative) {
     if (Math.hypot(curX, curY) > 1e-3) {
       cmds.push(`G0 X${fmt(-curX)} Y${fmt(-curY)}`);
