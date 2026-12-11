@@ -1438,6 +1438,13 @@ function bindMaterialFilters() {
 }
 
 // ---------- Numeric Transform Bar ----------
+function autosizeNumericInput(el) {
+  if (!el || !el.closest('.propbar')) return;
+  const minCh = el.classList.contains('tiny-input') ? 5.5 : 7.5;
+  const len = String(el.value || '').length;
+  el.style.width = `${Math.max(minCh, len + 2.6)}ch`;
+}
+
 function updatePropertiesBar() {
   const sel = store.getSelectedObjects();
   const px = $('prop-x'), py = $('prop-y'), pw = $('prop-w'), ph = $('prop-h'), prot = $('prop-rot');
@@ -1445,6 +1452,7 @@ function updatePropertiesBar() {
   if (!sel.length) {
     px.value = py.value = pw.value = ph.value = prot.value = '';
     px.disabled = py.disabled = pw.disabled = ph.disabled = prot.disabled = true;
+    [px, py, pw, ph, prot].forEach(autosizeNumericInput);
     $('prop-text-group').style.display = 'none';
     $('prop-shape-group').style.display = 'none';
     return;
@@ -1457,11 +1465,13 @@ function updatePropertiesBar() {
   pw.value = b.width.toFixed(1);
   ph.value = b.height.toFixed(1);
   prot.value = sel.length === 1 ? (sel[0].rotation || 0).toFixed(1) : '0';
+  [px, py, pw, ph, prot].forEach(autosizeNumericInput);
 
   if (sel.length === 1 && sel[0].type === 'text') {
     $('prop-text-group').style.display = 'flex';
     $('prop-text-val').value = sel[0].text || '';
     $('prop-text-size').value = Math.round(sel[0].fontSize || 20);
+    autosizeNumericInput($('prop-text-size'));
   } else {
     $('prop-text-group').style.display = 'none';
   }
@@ -1470,14 +1480,102 @@ function updatePropertiesBar() {
     $('prop-shape-group').style.display = 'flex';
     $('lbl-rect-r').style.display = sel[0].type === 'rect' ? 'inline-flex' : 'none';
     $('lbl-poly-sides').style.display = sel[0].type === 'polygon' ? 'inline-flex' : 'none';
-    if (sel[0].type === 'rect') $('prop-rect-r').value = sel[0].rx || 0;
-    if (sel[0].type === 'polygon') $('prop-poly-sides').value = sel[0].sides || 6;
+    if (sel[0].type === 'rect') {
+      $('prop-rect-r').value = sel[0].rx || 0;
+      autosizeNumericInput($('prop-rect-r'));
+    }
+    if (sel[0].type === 'polygon') {
+      $('prop-poly-sides').value = sel[0].sides || 6;
+      autosizeNumericInput($('prop-poly-sides'));
+    }
   } else {
     $('prop-shape-group').style.display = 'none';
   }
+
+  // Keep full value selected when nudging live with Up/Down arrow keys
+  const active = document.activeElement;
+  if (active instanceof HTMLInputElement && active.dataset._arrowStepping === '1') {
+    active.select();
+  }
+}
+
+function bindNumericInputUx() {
+  // 1. Auto-select entire text on single click / focus for ALL number inputs
+  document.addEventListener('focusin', (e) => {
+    const el = e.target;
+    if (el instanceof HTMLInputElement && el.type === 'number') {
+      el.select();
+      el.dataset._justFocused = '1';
+    }
+  });
+  document.addEventListener('mouseup', (e) => {
+    const el = e.target;
+    if (el instanceof HTMLInputElement && el.dataset._justFocused === '1') {
+      delete el.dataset._justFocused;
+      e.preventDefault();
+    }
+  });
+
+  // 2. Adaptive width while typing in propbar numeric fields
+  document.addEventListener('input', (e) => {
+    const el = e.target;
+    if (el instanceof HTMLInputElement && el.type === 'number') {
+      autosizeNumericInput(el);
+    }
+  });
+
+  // 3. Smooth physical Up/Down arrow stepping (Normal = 1x, Shift = 10x, Alt = 0.1x) + live update!
+  document.addEventListener('keydown', (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLInputElement) || el.type !== 'number' || el.disabled || el.readOnly) return;
+
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.blur();
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      el.blur();
+      return;
+    }
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+
+    e.preventDefault();
+    const rawStep = parseFloat(el.dataset.step || el.step);
+    const baseStep = Number.isFinite(rawStep) && rawStep > 0 ? rawStep : 1;
+    let delta = baseStep;
+    if (e.shiftKey) delta = baseStep * 10;
+    else if (e.altKey) delta = Math.max(0.05, Number((baseStep * 0.1).toFixed(3)));
+
+    const cur = parseFloat(el.value);
+    let next = (Number.isFinite(cur) ? cur : 0) + (e.key === 'ArrowUp' ? delta : -delta);
+
+    const minVal = parseFloat(el.min);
+    const maxVal = parseFloat(el.max);
+    if (Number.isFinite(minVal) && next < minVal) next = minVal;
+    if (Number.isFinite(maxVal) && next > maxVal) next = maxVal;
+
+    // Clean floating-point rounding
+    next = Math.round(next * 1000) / 1000;
+    const isPropMm = ['prop-x', 'prop-y', 'prop-w', 'prop-h', 'prop-rot'].includes(el.id);
+    el.value = isPropMm ? next.toFixed(1) : String(next);
+    autosizeNumericInput(el);
+
+    el.dataset._arrowStepping = '1';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.select();
+    delete el.dataset._arrowStepping;
+  });
+
+  // Initial adaptive sizing for pre-populated propbar numeric fields (e.g. Grid Step)
+  document.querySelectorAll('.propbar input[type="number"]').forEach(autosizeNumericInput);
 }
 
 function bindPropertiesBar() {
+  bindNumericInputUx();
   const applyTransform = (field) => {
     const sel = store.getSelectedObjects();
     if (!sel.length) return;

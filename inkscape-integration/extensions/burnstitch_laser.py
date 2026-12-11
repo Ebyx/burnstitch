@@ -69,6 +69,36 @@ def start_local_server():
     return False
 
 
+def focus_existing_burnstitch_window():
+    """Brings an already-open BurnStitch browser/app window to the foreground on Windows."""
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        found = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def enum_cb(hwnd, _lparam):
+            if user32.IsWindowVisible(hwnd):
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length > 0:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(hwnd, buf, length + 1)
+                    title = buf.value
+                    if "burnstitch" in title.lower():
+                        found.append(hwnd)
+            return True
+
+        user32.EnumWindows(enum_cb, 0)
+        if found:
+            hwnd = found[0]
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE if minimized
+            user32.SetForegroundWindow(hwnd)
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def launch_app_window(url):
     """Opens BurnStitch as a clean desktop-style app window (no browser tabs/address bar!)."""
     browsers = [
@@ -228,15 +258,20 @@ def main():
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    client_active = False
     try:
         with urllib.request.urlopen(req, timeout=3.0) as resp:
-            resp.read()
+            body = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
+            client_active = bool(body.get("clientActive"))
     except Exception as e:
         sys.stderr.write(f"BurnStitch sync error: {e}\n")
         return
 
     if open_window:
-        launch_app_window(f"{BASE_URL}/?inkscape=1")
+        if client_active:
+            focus_existing_burnstitch_window()
+        else:
+            launch_app_window(f"{BASE_URL}/?inkscape=1")
 
 
 if __name__ == "__main__":

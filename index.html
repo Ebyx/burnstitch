@@ -78,14 +78,14 @@
     <!-- NUMERIC TRANSFORM & PROPERTIES BAR (Collapsible) -->
     <div class="propbar" id="propbar">
       <div class="prop-group">
-        <label>X <input type="number" id="prop-x" step="0.5" /><span>mm</span></label>
-        <label>Y <input type="number" id="prop-y" step="0.5" /><span>mm</span></label>
+        <label>X <input type="number" id="prop-x" step="any" data-step="1" /><span>mm</span></label>
+        <label>Y <input type="number" id="prop-y" step="any" data-step="1" /><span>mm</span></label>
         <span class="sep"></span>
-        <label>W <input type="number" id="prop-w" step="0.5" min="0.1" /><span>mm</span></label>
+        <label>W <input type="number" id="prop-w" step="any" data-step="1" min="0.1" /><span>mm</span></label>
         <button id="btn-aspect-lock" class="mini-btn active" title="Lock Aspect Ratio">🔒</button>
-        <label>H <input type="number" id="prop-h" step="0.5" min="0.1" /><span>mm</span></label>
+        <label>H <input type="number" id="prop-h" step="any" data-step="1" min="0.1" /><span>mm</span></label>
         <span class="sep"></span>
-        <label>Rot <input type="number" id="prop-rot" step="1" /><span>°</span></label>
+        <label>Rot <input type="number" id="prop-rot" step="any" data-step="1" /><span>°</span></label>
       </div>
 
       <div class="prop-group" id="prop-text-group" style="display:none;">
@@ -96,8 +96,8 @@
 
       <div class="prop-group" id="prop-shape-group" style="display:none;">
         <span class="sep"></span>
-        <label id="lbl-rect-r" style="display:none;"><span data-i18n="prop_radius">Raza</span> <input type="number" id="prop-rect-r" step="0.5" min="0" /><span>mm</span></label>
-        <label id="lbl-poly-sides" style="display:none;"><span data-i18n="prop_sides">Laturi</span> <input type="number" id="prop-poly-sides" step="1" min="3" max="32" /></label>
+        <label id="lbl-rect-r" style="display:none;"><span data-i18n="prop_radius">Raza</span> <input type="number" id="prop-rect-r" step="any" data-step="0.5" min="0" /><span>mm</span></label>
+        <label id="lbl-poly-sides" style="display:none;"><span data-i18n="prop_sides">Laturi</span> <input type="number" id="prop-poly-sides" step="1" data-step="1" min="3" max="32" /></label>
       </div>
 
       <div class="prop-group" id="prop-node-group" style="display:none;">
@@ -129,7 +129,7 @@
 
       <div class="prop-group right">
         <label class="chk-label"><input type="checkbox" id="chk-snap" checked /> Snap</label>
-        <input type="number" id="inp-grid-step" value="5" min="0.5" max="50" step="0.5" class="tiny-input" title="Grid Step (mm)" />
+        <input type="number" id="inp-grid-step" value="5" min="0.5" max="50" step="any" data-step="0.5" class="tiny-input" title="Grid Step (mm)" />
         <span class="unit">mm</span>
       </div>
     </div>

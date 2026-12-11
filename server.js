@@ -45,7 +45,7 @@ const server = http.createServer((req, res) => {
 
   // --- Inkscape Live Auto-Sync (Ctrl+S File Watcher!) ---
   if (!server._inkState) {
-    server._inkState = { version: 0, filePath: '', projectName: '', svg: '', lastMtimeMs: 0, lastSize: 0, updatedAt: 0 };
+    server._inkState = { version: 0, filePath: '', projectName: '', svg: '', lastMtimeMs: 0, lastSize: 0, updatedAt: 0, lastPollAt: 0 };
   }
   const ink = server._inkState;
 
@@ -117,8 +117,9 @@ const server = http.createServer((req, res) => {
         ink.projectName = data.projectName || (ink.filePath ? path.basename(ink.filePath, path.extname(ink.filePath)) : 'Inkscape');
         ink.version += 1;
         ink.updatedAt = Date.now();
+        const clientActive = (Date.now() - (ink.lastPollAt || 0)) < 2500;
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: true, version: ink.version, watching: !!ink.filePath, filePath: ink.filePath }));
+        res.end(JSON.stringify({ ok: true, version: ink.version, watching: !!ink.filePath, filePath: ink.filePath, clientActive }));
       } catch (err) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err.message }));
@@ -128,6 +129,7 @@ const server = http.createServer((req, res) => {
   }
 
   if (req.method === 'GET' && urlPath === '/api/inkscape-sync/poll') {
+    ink.lastPollAt = Date.now();
     refreshWatchedInkFile();
     const since = Number(fullUrl.searchParams.get('since') || '0');
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });

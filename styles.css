@@ -91,12 +91,28 @@ html, body { height: 100%; overflow: hidden; background: var(--bg-0); color: var
 .prop-group.right { margin-left: auto; }
 .propbar label { display: inline-flex; align-items: center; gap: 3px; color: var(--text-dim); font-size: 11px; white-space: nowrap; }
 .propbar input[type="number"], .propbar input[type="text"] {
-  width: 52px; height: 21px; background: var(--bg-0); color: var(--text);
-  border: 1px solid var(--border); border-radius: 3px; padding: 0 4px;
+  min-width: 66px; width: 66px; height: 22px; background: var(--bg-0); color: var(--text);
+  border: 1px solid var(--border); border-radius: 3px; padding: 0 6px;
   font-family: var(--font-mono); font-size: 11px;
+  transition: border-color 0.12s;
 }
-.propbar input.wide-input { width: 115px; font-family: var(--font-ui); }
-.tiny-input { width: 44px !important; height: 21px; background: var(--bg-0); color: var(--text); border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; font-family: var(--font-mono); font-size: 11px; }
+.propbar input[type="number"]:focus, .propbar input[type="text"]:focus,
+input[type="number"]:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+/* Remove browser up/down spinner arrows on all number inputs for clean manual & keyboard-arrow entry */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.propbar input.wide-input { min-width: 115px; width: 115px; font-family: var(--font-ui); }
+.tiny-input { min-width: 48px; width: 48px; height: 22px; background: var(--bg-0); color: var(--text); border: 1px solid var(--border); border-radius: 3px; padding: 0 6px; font-family: var(--font-mono); font-size: 11px; }
 .mini-btn { padding: 2px 6px; height: 21px; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; }
 .mini-btn.active { background: var(--accent-dark); border-color: var(--accent); color: #fff; }
 .chk-label { cursor: pointer; }
