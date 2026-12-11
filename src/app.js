@@ -2621,15 +2621,18 @@ function bindAllActions() {
   let inkServerVersion = 0;
   let inkFileHandle = null;
   let inkFileLastModified = 0;
+  let inkFileLastSize = 0;
   let inkPollTimer = null;
 
-  const updateInkSyncButton = (label = '') => {
+  const updateInkSyncButton = (label = '', hasFileWatch = true) => {
     const btn = $('btn-inkscape-watch');
     if (!btn) return;
     if (label) {
-      btn.textContent = `🟢 Sync: ${label.slice(0, 14)}`;
+      btn.textContent = `${hasFileWatch ? '🟢' : '🟡'} Sync: ${label.slice(0, 14)}`;
       btn.classList.add('emb-accent');
-      btn.title = `Auto-Sync activ cu Inkscape (${label}) — se actualizeaza la fiecare Ctrl+S. Click pentru oprire/schimbare.`;
+      btn.title = hasFileWatch
+        ? `Auto-Sync activ cu Inkscape (${label}) — se actualizeaza la fiecare Ctrl+S. Click pentru oprire/schimbare.`
+        : `Fisier primit din Inkscape (${label}), dar fara cale pe disc — click aici ca sa alegi fisierul .svg pentru Auto-Sync la Ctrl+S!`;
     } else {
       btn.textContent = '🔗 Inkscape Sync';
       btn.classList.remove('emb-accent');
@@ -2702,35 +2705,47 @@ function bindAllActions() {
   };
 
   // Poll BOTH local BurnStitch server bridge (launched from Inkscape extension) AND direct browser file handle!
-  let serverSyncReachable = true;
+  let serverSyncBackoff = 0;
+  let inkPollingBusy = false;
   const pollInkscapeSync = async () => {
-    if (inkFileHandle) {
-      try {
-        const f = await inkFileHandle.getFile();
-        if (f.lastModified > inkFileLastModified) {
-          inkFileLastModified = f.lastModified;
-          const txt = await f.text();
-          if (txt && txt.includes('<svg')) {
-            applyInkscapeSyncedSvg(txt, f.name.replace(/\.svg$/i, ''), `handle:${f.name}`);
+    if (inkPollingBusy) return;
+    inkPollingBusy = true;
+    try {
+      if (inkFileHandle) {
+        try {
+          const f = await inkFileHandle.getFile();
+          if (f.lastModified !== inkFileLastModified || f.size !== inkFileLastSize) {
+            inkFileLastModified = f.lastModified;
+            inkFileLastSize = f.size;
+            const txt = await f.text();
+            if (txt && txt.includes('<svg')) {
+              applyInkscapeSyncedSvg(txt, f.name.replace(/\.svg$/i, ''), `handle:${f.name}`);
+            }
+          }
+        } catch { /* retry next tick */ }
+      }
+      if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+        if (serverSyncBackoff > 0) {
+          serverSyncBackoff--;
+        } else {
+          try {
+            const resp = await fetch(`/api/inkscape-sync/poll?since=${inkServerVersion}`, { cache: 'no-store' });
+            if (!resp.ok) { serverSyncBackoff = 8; return; }
+            const data = await resp.json();
+            if (data.version > 0 && !inkFileHandle) {
+              updateInkSyncButton(data.projectName || 'Inkscape', !!data.filePath);
+            }
+            if (data.changed && data.svg) {
+              inkServerVersion = data.version;
+              applyInkscapeSyncedSvg(data.svg, data.projectName || 'Inkscape', `server:${data.filePath || data.projectName}`);
+            }
+          } catch {
+            serverSyncBackoff = 8;
           }
         }
-      } catch { /* retry next tick */ }
-    }
-    if (serverSyncReachable && (location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      try {
-        const resp = await fetch(`/api/inkscape-sync/poll?since=${inkServerVersion}`, { cache: 'no-store' });
-        if (!resp.ok) { serverSyncReachable = false; return; }
-        const data = await resp.json();
-        if (data.filePath && !inkFileHandle) {
-          updateInkSyncButton(data.projectName || 'Inkscape');
-        }
-        if (data.changed && data.svg) {
-          inkServerVersion = data.version;
-          applyInkscapeSyncedSvg(data.svg, data.projectName || 'Inkscape', `server:${data.filePath || data.projectName}`);
-        }
-      } catch {
-        serverSyncReachable = false;
       }
+    } finally {
+      inkPollingBusy = false;
     }
   };
   inkPollTimer = setInterval(pollInkscapeSync, 550);
@@ -2740,6 +2755,7 @@ function bindAllActions() {
     if (inkFileHandle) {
       inkFileHandle = null;
       inkFileLastModified = 0;
+      inkFileLastSize = 0;
       updateInkSyncButton('');
       showToast('Inkscape Auto-Sync oprit.');
       return;
@@ -2753,8 +2769,9 @@ function bindAllActions() {
         inkFileHandle = handle;
         const f = await handle.getFile();
         inkFileLastModified = f.lastModified;
+        inkFileLastSize = f.size;
         const txt = await f.text();
-        updateInkSyncButton(f.name.replace(/\.svg$/i, ''));
+        updateInkSyncButton(f.name.replace(/\.svg$/i, ''), true);
         applyInkscapeSyncedSvg(txt, f.name.replace(/\.svg$/i, ''), `handle:${f.name}`);
         showToast(`🟢 Auto-Sync activ pe "${f.name}" — apasa Ctrl+S in Inkscape pentru actualizare automata!`, 4500);
         return;

@@ -85,10 +85,56 @@ def launch_app_window(url):
     os.startfile(url)
 
 
+def _find_in_recently_used(docname):
+    """Checks GTK/Inkscape recently-used.xbel (MSIX & classic Windows) for the exact full path of docname."""
+    if not docname:
+        return ""
+    import glob
+    import urllib.parse
+    xbel_candidates = [
+        os.path.expandvars(r"%LOCALAPPDATA%\recently-used.xbel"),
+        os.path.expandvars(r"%APPDATA%\recently-used.xbel"),
+    ]
+    local_pkgs = os.path.expandvars(r"%LOCALAPPDATA%\Packages")
+    if os.path.isdir(local_pkgs):
+        for pkg in glob.glob(os.path.join(local_pkgs, "*Inkscape*")):
+            xbel_candidates.append(os.path.join(pkg, "LocalCache", "Local", "recently-used.xbel"))
+            xbel_candidates.append(os.path.join(pkg, "LocalCache", "Roaming", "recently-used.xbel"))
+
+    target_lower = os.path.basename(docname).lower()
+    best_path = ""
+    best_mtime = 0
+    for xp in xbel_candidates:
+        if not os.path.isfile(xp):
+            continue
+        try:
+            tree = ET.parse(xp)
+            for bm in tree.getroot().findall(".//bookmark"):
+                href = bm.attrib.get("href", "")
+                if not href.startswith("file:///"):
+                    continue
+                local_p = urllib.parse.unquote(href[8:]).replace("/", os.sep)
+                if os.path.basename(local_p).lower() == target_lower and os.path.isfile(local_p):
+                    mt = os.path.getmtime(local_p)
+                    if mt >= best_mtime:
+                        best_mtime = mt
+                        best_path = local_p
+        except Exception:
+            pass
+    return best_path
+
+
 def detect_original_svg_path(svg_text, explicit_path):
     if explicit_path and os.path.isfile(explicit_path):
         return explicit_path
-    # Check Inkscape's sodipodi:docname or export-filename attributes for auto-detection!
+
+    # 1. Inkscape 1.3+ exposes exact full path in DOCUMENT_PATH env var!
+    env_doc = os.environ.get("DOCUMENT_PATH", "").strip().strip('"')
+    if env_doc and os.path.isfile(env_doc):
+        return env_doc
+
+    # 2. Extract sodipodi:docname from SVG header
+    docname = ""
     try:
         root = ET.fromstring(svg_text)
         docname = (
@@ -96,21 +142,47 @@ def detect_original_svg_path(svg_text, explicit_path):
             or root.attrib.get("docname")
             or ""
         )
-        if docname and os.path.isfile(docname):
-            return docname
-        # Also search common user folders (Google Drive Tipare croitorie, Desktop, Documents)
-        if docname and docname.lower().endswith(".svg"):
-            search_roots = [
-                r"G:\My Drive\Tipare croitorie",
-                os.path.expanduser(r"~\Desktop"),
-                os.path.expanduser(r"~\Documents"),
-            ]
-            for sr in search_roots:
-                cand = os.path.join(sr, docname)
-                if os.path.isfile(cand):
-                    return cand
     except Exception:
         pass
+
+    if docname and os.path.isfile(docname):
+        return docname
+
+    # 3. Look up exact full path in Inkscape's recently-used.xbel!
+    from_recent = _find_in_recently_used(docname)
+    if from_recent:
+        return from_recent
+
+    # 4. Fast recursive search (max depth 4) across user folders for docname
+    if docname and docname.lower().endswith(".svg"):
+        target_lower = os.path.basename(docname).lower()
+        search_roots = [
+            r"G:\My Drive\Tipare croitorie",
+            os.path.expanduser(r"~\Downloads"),
+            os.path.expanduser(r"~\Desktop"),
+            os.path.expanduser(r"~\Documents"),
+        ]
+        best_path = ""
+        best_mtime = 0
+        for sr in search_roots:
+            if not os.path.isdir(sr):
+                continue
+            base_depth = sr.rstrip("\\/").count(os.sep)
+            for cur_root, dirs, files in os.walk(sr):
+                if cur_root.count(os.sep) - base_depth >= 4:
+                    dirs[:] = []
+                for fn in files:
+                    if fn.lower() == target_lower:
+                        full_p = os.path.join(cur_root, fn)
+                        try:
+                            mt = os.path.getmtime(full_p)
+                            if mt >= best_mtime:
+                                best_mtime = mt
+                                best_path = full_p
+                        except Exception:
+                            pass
+        if best_path:
+            return best_path
     return ""
 
 

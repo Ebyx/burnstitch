@@ -45,7 +45,7 @@ const server = http.createServer((req, res) => {
 
   // --- Inkscape Live Auto-Sync (Ctrl+S File Watcher!) ---
   if (!server._inkState) {
-    server._inkState = { version: 0, filePath: '', projectName: '', svg: '', lastMtimeMs: 0, updatedAt: 0 };
+    server._inkState = { version: 0, filePath: '', projectName: '', svg: '', lastMtimeMs: 0, lastSize: 0, updatedAt: 0 };
   }
   const ink = server._inkState;
 
@@ -53,11 +53,12 @@ const server = http.createServer((req, res) => {
     if (!ink.filePath) return;
     try {
       const st = fs.statSync(ink.filePath);
-      if (st.mtimeMs > ink.lastMtimeMs + 1) {
+      if (st.mtimeMs !== ink.lastMtimeMs || st.size !== ink.lastSize) {
         const content = fs.readFileSync(ink.filePath, 'utf8');
         if (content && content.includes('<svg')) {
           ink.svg = content;
           ink.lastMtimeMs = st.mtimeMs;
+          ink.lastSize = st.size;
           ink.version += 1;
           ink.updatedAt = Date.now();
         }
@@ -73,7 +74,14 @@ const server = http.createServer((req, res) => {
         const data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
         if (data.filePath && fs.existsSync(data.filePath)) {
           ink.filePath = data.filePath;
-          try { ink.lastMtimeMs = fs.statSync(data.filePath).mtimeMs; } catch { ink.lastMtimeMs = Date.now(); }
+          try {
+            const st = fs.statSync(data.filePath);
+            ink.lastMtimeMs = st.mtimeMs;
+            ink.lastSize = st.size;
+          } catch {
+            ink.lastMtimeMs = Date.now();
+            ink.lastSize = 0;
+          }
         }
         if (typeof data.svg === 'string' && data.svg.trim()) {
           ink.svg = data.svg;
