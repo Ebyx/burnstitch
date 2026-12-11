@@ -65,9 +65,18 @@ foreach ($T in $Targets) {
             }
             $kb.SetAttribute("shortcutfile", "default.xml")
             $kb.SetAttribute("modifiers", "1")
+
+            # Touchpad-friendly scrolling: 2-finger swipe = smooth Pan (X & Y), Pinch (Ctrl+Scroll) = Zoom!
+            $scr = $opts.SelectSingleNode("group[@id='scrolling']")
+            if (-not $scr) {
+                $scr = $xml.CreateElement("group")
+                $scr.SetAttribute("id", "scrolling")
+                $opts.AppendChild($scr) | Out-Null
+            }
+            $scr.SetAttribute("wheelzooms", "0")
         }
         $xml.Save($PrefsPath)
-        Write-Host "  [OK] Activat profilul default.xml in preferences.xml (backup salvat!)" -ForegroundColor Green
+        Write-Host "  [OK] Activat profilul default.xml + navigare Touchpad (2 degete = Pan, Pinch = Zoom) in preferences.xml" -ForegroundColor Green
     }
 }
 

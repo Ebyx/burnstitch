@@ -4,16 +4,17 @@
   <xi:include href="adobe-illustrator-cs2.xml" />
 
   <!-- ================================================================
-       ADOBE ILLUSTRATOR MOUSE & CONSTRAINT MODIFIERS (Inkscape 1.4.4)
+       ADOBE ILLUSTRATOR CONSTRAINTS + LAPTOP TOUCHPAD NAVIGATION
+       - Touchpad 2-finger swipe (X & Y): smooth Canvas Pan!
+       - Touchpad 2-finger Pinch (Windows sends Ctrl+Scroll): smooth Zoom!
        - Shift + Drag: constrain horizontal/vertical (0/90 deg)
        - Shift + Resize/Rotate: lock proportions & 15 deg angle steps
        - Alt + Resize: scale from center
-       - Alt + Scroll: zoom in/out (Touchpad pinch also zooms natively!)
        - Ctrl while transforming: temporarily suspend snapping
        ================================================================ -->
   <modifier action="canvas-pan-y"     modifiers="" />
   <modifier action="canvas-pan-x"     modifiers="Shift" />
-  <modifier action="canvas-zoom"      modifiers="Alt" />
+  <modifier action="canvas-zoom"      modifiers="Ctrl" />
   <modifier action="canvas-rotate"    modifiers="Shift,Ctrl" />
 
   <modifier action="select-add-to"    modifiers="Shift" />

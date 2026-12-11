@@ -1975,10 +1975,10 @@ export function importInkscapeSVG(svgText, {
     return { objects: [], textSpecs: [], layerConfigs: [], pageWidthMm, pageHeightMm };
   }
 
-  // Keep 1:1 Inkscape page coordinates when drawing fits on the bed; otherwise center cleanly on bed!
-  const fitsBed = preservePageCoords && minX >= -1 && minY >= -1 && maxX <= bedWidth + 1 && maxY <= bedHeight + 1;
-  const shiftX = fitsBed ? 0 : ((bedWidth - (maxX - minX)) / 2 - minX);
-  const shiftY = fitsBed ? 0 : ((bedHeight - (maxY - minY)) / 2 - minY);
+  // When preservePageCoords is enabled (Inkscape Sync / Inkscape SVGs), ALWAYS preserve exact 1:1
+  // Inkscape page coordinates — even if spare/draft elements are parked outside the page (e.g. x < 0)!
+  const shiftX = preservePageCoords ? 0 : ((bedWidth - (maxX - minX)) / 2 - minX);
+  const shiftY = preservePageCoords ? 0 : ((bedHeight - (maxY - minY)) / 2 - minY);
 
   // Build layerConfigs preserving Inkscape layer labels, Cut vs Fill detection, and visibility
   const layerConfigs = [];

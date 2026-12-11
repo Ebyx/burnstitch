@@ -508,13 +508,14 @@ const sampleInkSvg = `<?xml version="1.0"?>
   </g>
   <g inkscape:groupmode="layer" id="l_cut" inkscape:label="Taiere Contur">
     <rect id="r_cut" x="40" y="490" width="60" height="50" rx="5" style="fill:none;stroke:#ef4444" />
+    <rect id="r_offpage" x="-60" y="490" width="30" height="30" style="fill:none;stroke:#ef4444" />
   </g>
   <g inkscape:groupmode="layer" id="l_hid" inkscape:label="Ghid ascuns" style="display:none">
     <rect id="r_hid" x="10" y="10" width="20" height="20" style="fill:none;stroke:#000" />
   </g>
 </svg>`;
 const inkRes = importInkscapeSVG(sampleInkSvg, { bedWidth: 600, bedHeight: 600, fileName: 'test_ink' });
-assert.equal(inkRes.objects.length, 3, `Expected 3 visible vector shapes (hidden layer skipped), got ${inkRes.objects.length}`);
+assert.equal(inkRes.objects.length, 4, `Expected 4 visible vector shapes (hidden layer skipped), got ${inkRes.objects.length}`);
 assert.equal(inkRes.textSpecs.length, 1, 'Expected 1 Inkscape text element');
 assert.equal(inkRes.textSpecs[0].text, 'ATELIER');
 const gravLayer = inkRes.layerConfigs.find(l => l.name === 'Gravare Logo');
@@ -529,6 +530,9 @@ assert.equal(hidLayer.show, false, 'Hidden Inkscape layer must stay hidden');
 assert.ok(inkRes.objects[0].groupIds?.includes('inkgrp_grp_badge'), 'Grouped shape 1 must keep Inkscape groupId');
 assert.equal(inkRes.objects[0].groupIds[0], inkRes.objects[1].groupIds[0], 'Group siblings must share same groupId');
 assert.equal(inkRes.objects[2].groupIds, undefined, 'Ungrouped cut outline must have no groupIds');
+// Exact 1:1 page coordinate preservation even when an element is parked outside the page (x = -60)!
+assert.ok(Math.abs(inkRes.objects[2].cx - 70) < 0.1, `On-page cut rect must stay at exact X=70 even with off-page shape (got ${inkRes.objects[2].cx})`);
+assert.ok(Math.abs(inkRes.objects[3].cx - (-45)) < 0.1, `Off-page shape must stay at X=-45 on pasteboard (got ${inkRes.objects[3].cx})`);
 
 // Simulator "Start Here" resume G-code verification
 const resumeSample = buildResumeGcodeFromSegment(cam.gcode, parsed, Math.floor(parsed.segments.length / 2));
