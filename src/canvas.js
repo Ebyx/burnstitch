@@ -1819,7 +1819,10 @@ export class CadCanvas {
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(prev, -pw / 2, -ph / 2, pw, ph);
       } else if (obj._imgEl) {
+        ctx.save();
+        if (obj.flipX || obj.flipY) ctx.scale(obj.flipX ? -1 : 1, obj.flipY ? -1 : 1);
         ctx.drawImage(obj._imgEl, -pw / 2, -ph / 2, pw, ph);
+        ctx.restore();
       }
       ctx.strokeStyle = isSelected ? '#38bdf8' : layer.color;
       ctx.lineWidth = isSelected ? 1.8 : 1;

@@ -2041,6 +2041,63 @@ function updateLaserStatusUI() {
 }
 
 // ---------- File Imports (SVG / DXF / Raster / Project) ----------
+async function materializeInkscapeImport(res) {
+  const toAdd = [...(res.objects || [])];
+  for (const ts of res.textSpecs || []) {
+    const built = buildVectorText(ts.text, ts.fontSize || 16);
+    const tobj = {
+      id: genId('text'),
+      type: 'text',
+      name: ts.name || `Text: ${ts.text.slice(0, 18)}`,
+      layerId: ts.layerId,
+      text: ts.text,
+      fontId: 'hershey',
+      fontSize: ts.fontSize || 16,
+      cx: ts.cx,
+      cy: ts.cy,
+      w: built.width,
+      h: built.height,
+      rotation: 0,
+      flipX: false,
+      flipY: false,
+    };
+    if (ts.groupIds?.length) tobj.groupIds = ts.groupIds;
+    toAdd.push(tobj);
+  }
+  let imageCount = 0;
+  for (const bs of res.bitmapSpecs || []) {
+    try {
+      const img = new Image();
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+        img.src = bs.dataUrl;
+      });
+      const imgObj = {
+        id: genId('img'),
+        type: 'image',
+        name: bs.name || 'Imagine Inkscape',
+        layerId: bs.layerId,
+        cx: bs.cx,
+        cy: bs.cy,
+        w: Math.max(1, bs.w),
+        h: Math.max(1, bs.h),
+        rotation: bs.rotation || 0,
+        flipX: !!bs.flipX,
+        flipY: !!bs.flipY,
+        naturalWidth: img.naturalWidth,
+        naturalHeight: img.naturalHeight,
+        dataUrl: bs.dataUrl,
+        _imgEl: img,
+      };
+      if (bs.groupIds?.length) imgObj.groupIds = bs.groupIds;
+      toAdd.push(imgObj);
+      imageCount++;
+    } catch { /* skip unreadable bitmap */ }
+  }
+  return { toAdd, imageCount };
+}
+
 async function handleFiles(fileList) {
   const files = Array.from(fileList || []);
   if (!files.length) return;
@@ -2145,29 +2202,8 @@ async function handleFiles(fileList) {
           fileName: file.name.replace(/\.svg$/i, ''),
           preservePageCoords: true,
         });
-        const toAdd = [...res.objects];
-        for (const ts of res.textSpecs || []) {
-          const built = buildVectorText(ts.text, ts.fontSize || 16);
-          const tobj = {
-            id: genId('text'),
-            type: 'text',
-            name: ts.name || `Text: ${ts.text.slice(0, 18)}`,
-            layerId: ts.layerId,
-            text: ts.text,
-            fontId: 'hershey',
-            fontSize: ts.fontSize || 16,
-            cx: ts.cx,
-            cy: ts.cy,
-            w: built.width,
-            h: built.height,
-            rotation: 0,
-            flipX: false,
-            flipY: false,
-          };
-          if (ts.groupIds?.length) tobj.groupIds = ts.groupIds;
-          toAdd.push(tobj);
-        }
-        if (!toAdd.length) throw new Error('Nu au fost gasite trasee vectoriale in SVG.');
+        const { toAdd, imageCount } = await materializeInkscapeImport(res);
+        if (!toAdd.length) throw new Error('Nu au fost gasite trasee vectoriale sau imagini in SVG.');
         for (const cfg of res.layerConfigs || []) {
           const l = store.state.layers[cfg.layerId];
           if (l && !l.isTool) {
@@ -2181,7 +2217,8 @@ async function handleFiles(fileList) {
         }
         store.addObjects(toAdd);
         cad.fitSelection();
-        showToast(`Importat SVG "${file.name}": ${toAdd.length} obiecte, ${(res.layerConfigs || []).length} strat(uri).`);
+        const imgNote = imageCount ? ` (${imageCount} imagine raster)` : '';
+        showToast(`Importat SVG "${file.name}": ${toAdd.length} obiecte${imgNote}, ${(res.layerConfigs || []).length} strat(uri).`);
       } else if (ext === 'dxf') {
         const txt = await file.text();
         const objs = importDXF(txt, { bedWidth, bedHeight, fileName: file.name.replace(/\.dxf$/i, '') });
@@ -2640,7 +2677,7 @@ function bindAllActions() {
     }
   };
 
-  const applyInkscapeSyncedSvg = (svgText, sourceName = 'Inkscape', sourceKey = '') => {
+  const applyInkscapeSyncedSvg = async (svgText, sourceName = 'Inkscape', sourceKey = '') => {
     const { bedWidth, bedHeight } = store.state.machine;
     const res = importInkscapeSVG(svgText, {
       bedWidth,
@@ -2648,33 +2685,12 @@ function bindAllActions() {
       fileName: sourceName,
       preservePageCoords: true,
     });
-    const toAdd = [...res.objects];
-    for (const ts of res.textSpecs || []) {
-      const built = buildVectorText(ts.text, ts.fontSize || 16);
-      const tobj = {
-        id: genId('text'),
-        type: 'text',
-        name: ts.name || `Text: ${ts.text.slice(0, 18)}`,
-        layerId: ts.layerId,
-        text: ts.text,
-        fontId: 'hershey',
-        fontSize: ts.fontSize || 16,
-        cx: ts.cx,
-        cy: ts.cy,
-        w: built.width,
-        h: built.height,
-        rotation: 0,
-        flipX: false,
-        flipY: false,
-      };
-      if (ts.groupIds?.length) tobj.groupIds = ts.groupIds;
-      toAdd.push(tobj);
-    }
+    const { toAdd, imageCount } = await materializeInkscapeImport(res);
 
     const isSameFileResync = !!(sourceKey && sourceKey === inkSyncedSourceKey);
     inkSyncedSourceKey = sourceKey || sourceName;
 
-    // Apply Inkscape layer names, visibility & Cut/Fill mode — while preserving user-tuned speed/power on re-sync!
+    // Apply Inkscape layer names, visibility & Cut/Fill/Image mode — while preserving user-tuned speed/power on re-sync!
     for (const cfg of res.layerConfigs || []) {
       const l = store.state.layers[cfg.layerId];
       if (l && !l.isTool) {
@@ -2682,7 +2698,7 @@ function bindAllActions() {
         l.show = cfg.show;
         l.output = cfg.output;
         l.order = cfg.order;
-        if (!isSameFileResync) {
+        if (!isSameFileResync || cfg.mode === 'image') {
           l.mode = cfg.mode;
           l.airAssist = cfg.airAssist;
         }
@@ -2701,7 +2717,8 @@ function bindAllActions() {
     store.notify('objects');
     if (!isSameFileResync && toAdd.length) cad.fitBed();
     else cad.render();
-    showToast(`🔄 Inkscape Sync (${sourceName}): ${toAdd.length} obiecte, ${(res.layerConfigs || []).length} strat(uri).`);
+    const imgNote = imageCount ? ` (${imageCount} imagine raster)` : '';
+    showToast(`🔄 Inkscape Sync (${sourceName}): ${toAdd.length} obiecte${imgNote}, ${(res.layerConfigs || []).length} strat(uri).`);
   };
 
   // Poll BOTH local BurnStitch server bridge (launched from Inkscape extension) AND direct browser file handle!
@@ -2719,7 +2736,7 @@ function bindAllActions() {
             inkFileLastSize = f.size;
             const txt = await f.text();
             if (txt && txt.includes('<svg')) {
-              applyInkscapeSyncedSvg(txt, f.name.replace(/\.svg$/i, ''), `handle:${f.name}`);
+              await applyInkscapeSyncedSvg(txt, f.name.replace(/\.svg$/i, ''), `handle:${f.name}`);
             }
           }
         } catch { /* retry next tick */ }
@@ -2737,7 +2754,7 @@ function bindAllActions() {
             }
             if (data.changed && data.svg) {
               inkServerVersion = data.version;
-              applyInkscapeSyncedSvg(data.svg, data.projectName || 'Inkscape', `server:${data.filePath || data.projectName}`);
+              await applyInkscapeSyncedSvg(data.svg, data.projectName || 'Inkscape', `server:${data.filePath || data.projectName}`);
             }
           } catch {
             serverSyncBackoff = 8;
@@ -2772,7 +2789,7 @@ function bindAllActions() {
         inkFileLastSize = f.size;
         const txt = await f.text();
         updateInkSyncButton(f.name.replace(/\.svg$/i, ''), true);
-        applyInkscapeSyncedSvg(txt, f.name.replace(/\.svg$/i, ''), `handle:${f.name}`);
+        await applyInkscapeSyncedSvg(txt, f.name.replace(/\.svg$/i, ''), `handle:${f.name}`);
         showToast(`🟢 Auto-Sync activ pe "${f.name}" — apasa Ctrl+S in Inkscape pentru actualizare automata!`, 4500);
         return;
       } catch (err) {

@@ -49,6 +49,32 @@ const server = http.createServer((req, res) => {
   }
   const ink = server._inkState;
 
+  const inlineLinkedSvgImages = (svgText, svgFilePath) => {
+    if (!svgText || !svgFilePath || !/<image\b/i.test(svgText)) return svgText;
+    const baseDir = path.dirname(svgFilePath);
+    const imgMime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.bmp': 'image/bmp' };
+    return svgText.replace(/(<image\b[^>]*?(?:xlink:)?href\s*=\s*)(["'])([^"']+)\2/gi, (match, prefix, quote, href) => {
+      const trimmed = href.trim();
+      if (!trimmed || /^(data:|https?:)/i.test(trimmed)) return match;
+      try {
+        let localPath = trimmed;
+        if (/^file:\/\//i.test(localPath)) {
+          localPath = decodeURIComponent(localPath.replace(/^file:\/\/\/?/i, ''));
+          if (/^[A-Za-z]:/.test(localPath)) localPath = localPath.replace(/\//g, path.sep);
+        } else {
+          localPath = path.resolve(baseDir, decodeURIComponent(localPath));
+        }
+        if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
+          const ext = path.extname(localPath).toLowerCase();
+          const mime = imgMime[ext] || 'image/png';
+          const b64 = fs.readFileSync(localPath).toString('base64');
+          return `${prefix}${quote}data:${mime};base64,${b64}${quote}`;
+        }
+      } catch { /* keep original href if unreadable */ }
+      return match;
+    });
+  };
+
   const refreshWatchedInkFile = () => {
     if (!ink.filePath) return;
     try {
@@ -56,7 +82,7 @@ const server = http.createServer((req, res) => {
       if (st.mtimeMs !== ink.lastMtimeMs || st.size !== ink.lastSize) {
         const content = fs.readFileSync(ink.filePath, 'utf8');
         if (content && content.includes('<svg')) {
-          ink.svg = content;
+          ink.svg = inlineLinkedSvgImages(content, ink.filePath);
           ink.lastMtimeMs = st.mtimeMs;
           ink.lastSize = st.size;
           ink.version += 1;
@@ -84,9 +110,9 @@ const server = http.createServer((req, res) => {
           }
         }
         if (typeof data.svg === 'string' && data.svg.trim()) {
-          ink.svg = data.svg;
+          ink.svg = inlineLinkedSvgImages(data.svg, ink.filePath);
         } else if (ink.filePath && fs.existsSync(ink.filePath)) {
-          ink.svg = fs.readFileSync(ink.filePath, 'utf8');
+          ink.svg = inlineLinkedSvgImages(fs.readFileSync(ink.filePath, 'utf8'), ink.filePath);
         }
         ink.projectName = data.projectName || (ink.filePath ? path.basename(ink.filePath, path.extname(ink.filePath)) : 'Inkscape');
         ink.version += 1;

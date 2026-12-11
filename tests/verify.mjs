@@ -509,6 +509,7 @@ const sampleInkSvg = `<?xml version="1.0"?>
   <g inkscape:groupmode="layer" id="l_cut" inkscape:label="Taiere Contur">
     <rect id="r_cut" x="40" y="490" width="60" height="50" rx="5" style="fill:none;stroke:#ef4444" />
     <rect id="r_offpage" x="-60" y="490" width="30" height="30" style="fill:none;stroke:#ef4444" />
+    <image id="img_embed" x="200" y="450" width="80" height="40" xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" />
   </g>
   <g inkscape:groupmode="layer" id="l_hid" inkscape:label="Ghid ascuns" style="display:none">
     <rect id="r_hid" x="10" y="10" width="20" height="20" style="fill:none;stroke:#000" />
@@ -518,6 +519,12 @@ const inkRes = importInkscapeSVG(sampleInkSvg, { bedWidth: 600, bedHeight: 600, 
 assert.equal(inkRes.objects.length, 4, `Expected 4 visible vector shapes (hidden layer skipped), got ${inkRes.objects.length}`);
 assert.equal(inkRes.textSpecs.length, 1, 'Expected 1 Inkscape text element');
 assert.equal(inkRes.textSpecs[0].text, 'ATELIER');
+assert.equal(inkRes.bitmapSpecs.length, 1, 'Expected 1 embedded raster <image> element');
+assert.ok(Math.abs(inkRes.bitmapSpecs[0].cx - 240) < 0.1 && Math.abs(inkRes.bitmapSpecs[0].cy - 130) < 0.1, 'Raster image center must preserve exact 1:1 mm page coords');
+assert.ok(Math.abs(inkRes.bitmapSpecs[0].w - 80) < 0.1 && Math.abs(inkRes.bitmapSpecs[0].h - 40) < 0.1, 'Raster image dimensions must match exact mm width & height');
+const imgLayerCfg = inkRes.layerConfigs.find(l => l.layerId === inkRes.bitmapSpecs[0].layerId);
+assert.equal(imgLayerCfg.mode, 'image', 'Raster image must get a dedicated image-mode layer');
+assert.equal(imgLayerCfg.airAssist, false, 'Raster image layer must have Air Assist OFF');
 const gravLayer = inkRes.layerConfigs.find(l => l.name === 'Gravare Logo');
 const cutLayer = inkRes.layerConfigs.find(l => l.name === 'Taiere Contur');
 const hidLayer = inkRes.layerConfigs.find(l => l.name === 'Ghid ascuns');

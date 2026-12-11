@@ -1762,16 +1762,16 @@ export function importInkscapeSVG(svgText, {
     return preferredId || 'C00';
   };
 
-  const ensureInkLayer = (key, label, show = true, preferredRgb = null) => {
+  const ensureInkLayer = (key, label, show = true, preferredRgb = null, preferredSlot = null) => {
     if (inkLayers.has(key)) {
       const existing = inkLayers.get(key);
       if (!existing.firstRgb && preferredRgb) existing.firstRgb = preferredRgb;
       return existing;
     }
     const labelMode = inferLayerModeFromLabel(label);
-    const prefId = labelMode?.isTool
+    const prefId = preferredSlot || (labelMode?.isTool
       ? 'T1'
-      : (preferredRgb ? matchLayerColor(preferredRgb) : (labelMode?.mode === 'fill' ? 'C03' : labelMode?.mode === 'line' ? 'C02' : null));
+      : (preferredRgb ? matchLayerColor(preferredRgb) : (labelMode?.mode === 'fill' ? 'C03' : labelMode?.mode === 'line' ? 'C02' : null)));
     const entry = {
       key,
       label: label || key,
@@ -1780,6 +1780,7 @@ export function importInkscapeSVG(svgText, {
       order: layerOrderCounter++,
       hasFill: false,
       hasStroke: false,
+      hasImage: false,
       firstRgb: preferredRgb,
       labelMode,
     };
@@ -1787,7 +1788,7 @@ export function importInkscapeSVG(svgText, {
     return entry;
   };
 
-  const rawItems = []; // { kind: 'vector'|'text', subpaths?, text?, fontSize?, x?, y?, layerKey, name, groupIds, fillRgb, strokeRgb }
+  const rawItems = []; // { kind: 'vector'|'text'|'image', subpaths?, text?, fontSize?, x?, y?, corners?, center?, dataUrl?, layerKey, name, groupIds }
   let grpCounter = 0;
 
   function walk(node, parentMat, parentStyle, curLayerKey, curLayerShow, groupStack) {
@@ -1821,6 +1822,46 @@ export function importInkscapeSVG(svgText, {
       nextGroupStack = [...groupStack, gid];
       for (const ch of node.children || []) {
         walk(ch, mat, style, curLayerKey, curLayerShow, nextGroupStack);
+      }
+      return;
+    }
+
+    if (tag === 'svg') {
+      for (const ch of node.children || []) {
+        walk(ch, mat, style, curLayerKey, curLayerShow, nextGroupStack);
+      }
+      return;
+    }
+
+    if (tag === 'image') {
+      const rawHref = (attrs['xlink:href'] || attrs.href || '').trim();
+      const dataUrl = rawHref.startsWith('data:') ? rawHref.replace(/\s+/g, '') : rawHref;
+      const ix = parseFloat(attrs.x || 0);
+      const iy = parseFloat(attrs.y || 0);
+      const iw = parseFloat(attrs.width || 0);
+      const ih = parseFloat(attrs.height || 0);
+      if (dataUrl && /^(data:image\/|https?:\/\/|\/api\/)/i.test(dataUrl) && iw > 0 && ih > 0) {
+        const imgLayerKey = curLayerKey || 'ink_raster_image';
+        const imgLayer = ensureInkLayer(
+          imgLayerKey,
+          curLayerKey ? undefined : 'Imagine (Raster)',
+          curLayerShow,
+          null,
+          curLayerKey ? null : 'C15'
+        );
+        imgLayer.hasImage = true;
+        rawItems.push({
+          kind: 'image',
+          dataUrl,
+          pTL: matApply(mat, ix, iy),
+          pTR: matApply(mat, ix + iw, iy),
+          pBL: matApply(mat, ix, iy + ih),
+          pBR: matApply(mat, ix + iw, iy + ih),
+          pC: matApply(mat, ix + iw / 2, iy + ih / 2),
+          layerKey: imgLayerKey,
+          name: label || `${fileName} (Imagine)`,
+          groupIds: nextGroupStack.length ? [...nextGroupStack] : undefined,
+        });
       }
       return;
     }
@@ -1968,11 +2009,34 @@ export function importInkscapeSVG(svgText, {
       if (item.x > maxX) maxX = item.x;
       if (item.y < minY) minY = item.y;
       if (item.y > maxY) maxY = item.y;
+    } else if (item.kind === 'image') {
+      const corners = [item.pTL, item.pTR, item.pBL, item.pBR];
+      for (const c of corners) {
+        c.y = flipY(c.y);
+        if (c.x < minX) minX = c.x;
+        if (c.x > maxX) maxX = c.x;
+        if (c.y < minY) minY = c.y;
+        if (c.y > maxY) maxY = c.y;
+      }
+      item.pC.y = flipY(item.pC.y);
     }
   }
 
   if (!isFinite(minX)) {
-    return { objects: [], textSpecs: [], layerConfigs: [], pageWidthMm, pageHeightMm };
+    return { objects: [], textSpecs: [], bitmapSpecs: [], layerConfigs: [], pageWidthMm, pageHeightMm };
+  }
+
+  // If an Inkscape layer mixes BOTH vector shapes and raster images, split images into a dedicated
+  // raster layer so the user can tune DPI/Dither/Power independently from Cut/Fill vectors!
+  for (const item of rawItems) {
+    if (item.kind !== 'image') continue;
+    const l = inkLayers.get(item.layerKey);
+    if (l && (l.hasFill || l.hasStroke)) {
+      const splitKey = `${l.key}__img`;
+      const imgLayer = ensureInkLayer(splitKey, `${l.label} (Imagine)`, l.show, null, 'C15');
+      imgLayer.hasImage = true;
+      item.layerKey = splitKey;
+    }
   }
 
   // When preservePageCoords is enabled (Inkscape Sync / Inkscape SVGs), ALWAYS preserve exact 1:1
@@ -1980,12 +2044,15 @@ export function importInkscapeSVG(svgText, {
   const shiftX = preservePageCoords ? 0 : ((bedWidth - (maxX - minX)) / 2 - minX);
   const shiftY = preservePageCoords ? 0 : ((bedHeight - (maxY - minY)) / 2 - minY);
 
-  // Build layerConfigs preserving Inkscape layer labels, Cut vs Fill detection, and visibility
+  // Build layerConfigs preserving Inkscape layer labels, Cut vs Fill vs Image detection, and visibility
   const layerConfigs = [];
   for (const l of inkLayers.values()) {
     let mode = 'line';
     let airAssist = true;
-    if (l.labelMode) {
+    if (l.hasImage && !l.hasFill && !l.hasStroke) {
+      mode = 'image';
+      airAssist = false;
+    } else if (l.labelMode) {
       mode = l.labelMode.mode;
       airAssist = l.labelMode.airAssist;
     } else if (l.hasFill && l.hasStroke) {
@@ -2012,6 +2079,7 @@ export function importInkscapeSVG(svgText, {
 
   const objects = [];
   const textSpecs = [];
+  const bitmapSpecs = [];
   for (const item of rawItems) {
     const lMeta = inkLayers.get(item.layerKey);
     const layerId = lMeta ? lMeta.layerId : 'C00';
@@ -2035,8 +2103,33 @@ export function importInkscapeSVG(svgText, {
         name: item.name,
         groupIds: item.groupIds,
       });
+    } else if (item.kind === 'image') {
+      const vx = item.pTR.x - item.pTL.x;
+      const vy = item.pTR.y - item.pTL.y;
+      const ux = item.pBL.x - item.pTL.x;
+      const uy = item.pBL.y - item.pTL.y;
+      const worldW = Math.max(0.5, Math.hypot(vx, vy));
+      const worldH = Math.max(0.5, Math.hypot(ux, uy));
+      const det = vx * uy - vy * ux;
+      const flipX = det > 0;
+      const rotRad = flipX ? Math.atan2(-vy, -vx) : Math.atan2(vy, vx);
+      let rotation = (rotRad * 180) / Math.PI;
+      if (Math.abs(rotation) < 0.01) rotation = 0;
+      bitmapSpecs.push({
+        name: item.name,
+        layerId,
+        cx: item.pC.x + shiftX,
+        cy: item.pC.y + shiftY,
+        w: worldW,
+        h: worldH,
+        rotation,
+        flipX,
+        flipY: false,
+        dataUrl: item.dataUrl,
+        groupIds: item.groupIds,
+      });
     }
   }
 
-  return { objects, textSpecs, layerConfigs, pageWidthMm, pageHeightMm };
+  return { objects, textSpecs, bitmapSpecs, layerConfigs, pageWidthMm, pageHeightMm };
 }
