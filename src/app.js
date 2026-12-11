@@ -2142,7 +2142,20 @@ function updateLaserStatusUI() {
 async function materializeInkscapeImport(res) {
   const toAdd = [...(res.objects || [])];
   for (const ts of res.textSpecs || []) {
-    const built = buildVectorText(ts.text, ts.fontSize || 16);
+    const fs = ts.fontSize || 12;
+    const built = buildRichVectorText(ts.text, {
+      fontId: 'hershey',
+      fontSize: fs,
+      letterSpacing: 1.0,
+      arcDeg: 0,
+    });
+    const anchorX = ts.x !== undefined ? ts.x : ts.cx;
+    const anchorY = ts.y !== undefined ? ts.y : ts.cy;
+    const ta = (ts.textAnchor || 'start').toLowerCase();
+    let cx = anchorX + built.width / 2; // SVG default: text-anchor="start" (left-aligned!)
+    if (ta === 'middle') cx = anchorX;
+    else if (ta === 'end') cx = anchorX - built.width / 2;
+    const cy = anchorY + built.height * 0.45; // SVG baseline -> vertical center
     const tobj = {
       id: genId('text'),
       type: 'text',
@@ -2150,9 +2163,10 @@ async function materializeInkscapeImport(res) {
       layerId: ts.layerId,
       text: ts.text,
       fontId: 'hershey',
-      fontSize: ts.fontSize || 16,
-      cx: ts.cx,
-      cy: ts.cy,
+      fontSize: fs,
+      letterSpacing: 1.0,
+      cx,
+      cy,
       w: built.width,
       h: built.height,
       rotation: 0,
@@ -2949,8 +2963,21 @@ function bindAllActions() {
   const doUngroupSelection = () => {
     const count = store.ungroupSelected();
     if (count > 0) {
+      const stillGrouped = store.getSelectedObjects().some(o => !!store.getOutermostGroupId(o));
+      if (!stillGrouped) {
+        // Deselect so the very next click immediately selects & moves a single piece independently!
+        store.setSelection([]);
+      }
       cad.render();
-      showToast(getLang() === 'en' ? 'Ungrouped selection.' : 'Selectia a fost degrupata.');
+      if (stillGrouped) {
+        showToast(getLang() === 'en'
+          ? 'Ungrouped outer level (nested subgroups remain — press Ctrl+U again to ungroup further).'
+          : 'Degrupat 1 nivel (mai exista sub-grupuri — apasa Ctrl+U inca o data pentru degrupare completa).');
+      } else {
+        showToast(getLang() === 'en'
+          ? 'Ungrouped! Click any individual object to move it.'
+          : 'Degrupat complet! Click pe orice obiect individual pentru a-l muta.');
+      }
     } else {
       showToast(getLang() === 'en' ? 'No grouped objects selected.' : 'Nu exista obiecte grupate in selectie.');
     }

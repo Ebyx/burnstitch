@@ -541,6 +541,29 @@ assert.equal(inkRes.objects[2].groupIds, undefined, 'Ungrouped cut outline must 
 assert.ok(Math.abs(inkRes.objects[2].cx - 70) < 0.1, `On-page cut rect must stay at exact X=70 even with off-page shape (got ${inkRes.objects[2].cx})`);
 assert.ok(Math.abs(inkRes.objects[3].cx - (-45)) < 0.1, `Off-page shape must stay at X=-45 on pasteboard (got ${inkRes.objects[3].cx})`);
 
+// Top-level <g id="Layer_..."> (without inkscape:groupmode) -> recognized as Layers, NOT wrapper groups; nested groups pop outermost first; text-anchor preserved!
+const namedLayerSvg = `<?xml version="1.0"?>
+<svg width="300mm" height="150mm" viewBox="0 0 300 150" xmlns="http://www.w3.org/2000/svg">
+  <g id="Layer_1_Gauri" stroke="#0000FF" fill="none">
+    <g id="grp_outer"><g id="grp_inner"><line x1="10" y1="10" x2="20" y2="10"/></g></g>
+  </g>
+  <g id="Layer_2_Contur" stroke="#FF0000" fill="none">
+    <rect id="p1" x="10" y="20" width="50" height="40"/>
+  </g>
+  <g id="Layer_3_Ghid_Etichete_NU_TAIA" fill="#00AA00" font-size="3.2">
+    <text x="10" y="12">Left Text</text>
+    <text x="60" y="40" text-anchor="middle">Centered</text>
+  </g>
+</svg>`;
+const namedRes = importInkscapeSVG(namedLayerSvg, { bedWidth: 600, bedHeight: 600, fileName: 'named' });
+assert.equal(namedRes.layerConfigs.length, 3, 'Top-level Layer_* groups must map to 3 distinct layers');
+assert.equal(namedRes.layerConfigs[2].mode, 'tool', 'Layer_3_Ghid_Etichete_NU_TAIA must map to non-output Tool layer');
+assert.equal(namedRes.objects[1].groupIds, undefined, 'Direct shapes inside Layer_2_Contur must NOT be wrapped in a giant group');
+assert.deepEqual(namedRes.objects[0].groupIds, ['inkgrp_grp_inner', 'inkgrp_grp_outer'], 'Nested groupIds must be [innermost, ..., outermost] so .pop() ungroups outermost first');
+assert.equal(namedRes.textSpecs[0].textAnchor, 'start');
+assert.equal(namedRes.textSpecs[1].textAnchor, 'middle');
+assert.ok(namedRes.textSpecs[0].fontSize < 3.0 && namedRes.textSpecs[0].fontSize > 2.0, `Unitless 3.2 font-size in mm viewBox must scale cleanly (~2.4mm), got ${namedRes.textSpecs[0].fontSize}`);
+
 // Simulator "Start Here" resume G-code verification
 const resumeSample = buildResumeGcodeFromSegment(cam.gcode, parsed, Math.floor(parsed.segments.length / 2));
 assert.ok(resumeSample.lines.length > 5 && resumeSample.lines.length < cam.lines.length, 'Resume G-code must slice cleanly from midpoint');

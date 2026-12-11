@@ -1696,8 +1696,10 @@ function collectXmlText(node) {
 
 function inferLayerModeFromLabel(label = '') {
   const s = String(label).toLowerCase();
-  if (/cadru|ghid|tool|referint|guide|frame|jig/.test(s)) return { mode: 'tool', isTool: true, airAssist: false };
-  if (/taiere|tăiere|cut|decup|contur|outline|line/.test(s)) return { mode: 'line', airAssist: true };
+  if (/cadru|ghid|tool|referint|guide|frame|jig|nu[_\s-]?taia|etichet|not?cut|ignore|legend/.test(s)) {
+    return { mode: 'tool', isTool: true, airAssist: false };
+  }
+  if (/taiere|tăiere|cut|decup|contur|outline|line|gaur|cusat/.test(s)) return { mode: 'line', airAssist: true };
   if (/grav|engrav|fill|umpler|scan|marc|etch|raster/.test(s)) return { mode: 'fill', airAssist: false };
   return null;
 }
@@ -1803,11 +1805,18 @@ export function importInkscapeSVG(svgText, {
 
     const groupMode = attrs['inkscape:groupmode'] || '';
     const label = attrs['inkscape:label'] || attrs.id || '';
+    const isTopLevelNamedLayer = (
+      tag === 'g' &&
+      curLayerKey === null &&
+      groupStack.length === 0 &&
+      /^(layer|strat|calque|ebene|capas?)[_\s-]?/i.test(label)
+    );
 
-    if (tag === 'g' && groupMode === 'layer') {
+    if (tag === 'g' && (groupMode === 'layer' || isTopLevelNamedLayer)) {
       const lKey = attrs.id || `layer_${layerOrderCounter}`;
       const layerVis = curLayerShow && !isHidden;
-      ensureInkLayer(lKey, label || `Layer ${layerOrderCounter + 1}`, layerVis, null);
+      const layerRgb = parseHexOrRgb(style.stroke) || parseHexOrRgb(style.fill) || null;
+      ensureInkLayer(lKey, label || `Layer ${layerOrderCounter + 1}`, layerVis, layerRgb);
       for (const ch of node.children || []) {
         walk(ch, mat, style, lKey, layerVis, groupStack);
       }
@@ -1860,7 +1869,8 @@ export function importInkscapeSVG(svgText, {
           pC: matApply(mat, ix + iw / 2, iy + ih / 2),
           layerKey: imgLayerKey,
           name: label || `${fileName} (Imagine)`,
-          groupIds: nextGroupStack.length ? [...nextGroupStack] : undefined,
+          // state.js stores groupIds as [innermost, ..., outermost] so .pop() dissolves outermost first
+          groupIds: nextGroupStack.length ? [...nextGroupStack].reverse() : undefined,
         });
       }
       return;
@@ -1890,7 +1900,8 @@ export function importInkscapeSVG(svgText, {
         subpaths: worldSps,
         layerKey: activeLayerKey,
         name: label || `${fileName}`,
-        groupIds: nextGroupStack.length ? [...nextGroupStack] : undefined,
+        // state.js stores groupIds as [innermost, ..., outermost] so .pop() dissolves outermost first
+        groupIds: nextGroupStack.length ? [...nextGroupStack].reverse() : undefined,
       });
     };
 
@@ -1963,19 +1974,34 @@ export function importInkscapeSVG(svgText, {
         const ty = parseFloat(attrs.y || node.children?.[0]?.attrs?.y || 0);
         const pos = matApply(mat, tx, ty);
         const scaleY = Math.hypot(mat[2], mat[3]) || 1;
-        const rawFs = parseSvgLengthMm(style['font-size'], null) || parseFloat(style['font-size'] || 12) * scaleY;
-        const fontSize = Math.max(4, Math.min(200, rawFs || 16));
+        let rawFsMm = null;
+        if (style['font-size']) {
+          const fm = String(style['font-size']).trim().match(/^([+-]?\d*\.?\d+(?:e[+-]?\d+)?)\s*([a-z%]*)$/i);
+          if (fm) {
+            const n = parseFloat(fm[1]);
+            const u = (fm[2] || '').toLowerCase();
+            if (u === 'mm') rawFsMm = n;
+            else if (u === 'cm') rawFsMm = n * 10;
+            else if (u === 'in') rawFsMm = n * 25.4;
+            else if (u === 'pt') rawFsMm = n * (25.4 / 72);
+            else rawFsMm = n * scaleY; // unitless or px = SVG user units!
+          }
+        }
+        // CSS font-size is em-box; vector cap-height is ~0.75x of em-box so width & height match Inkscape 1:1
+        const fontSize = Math.max(1.2, Math.min(200, (rawFsMm || (12 * scaleY)) * 0.75));
+        const textAnchor = (style['text-anchor'] || 'start').trim().toLowerCase();
         if (fillRgb) layerMeta.hasFill = true;
         if (strokeRgb) layerMeta.hasStroke = true;
         rawItems.push({
           kind: 'text',
           text: txt,
           fontSize,
+          textAnchor,
           x: pos.x,
           y: pos.y,
           layerKey: activeLayerKey,
           name: label || `Text: ${txt.slice(0, 16)}`,
-          groupIds: nextGroupStack.length ? [...nextGroupStack] : undefined,
+          groupIds: nextGroupStack.length ? [...nextGroupStack].reverse() : undefined,
         });
       }
       return;
@@ -2004,7 +2030,7 @@ export function importInkscapeSVG(svgText, {
         }
       }
     } else if (item.kind === 'text') {
-      item.y = flipY(item.y) + item.fontSize * 0.35;
+      item.y = flipY(item.y);
       if (item.x < minX) minX = item.x;
       if (item.x > maxX) maxX = item.x;
       if (item.y < minY) minY = item.y;
@@ -2097,6 +2123,9 @@ export function importInkscapeSVG(svgText, {
       textSpecs.push({
         text: item.text,
         fontSize: item.fontSize,
+        textAnchor: item.textAnchor || 'start',
+        x: item.x + shiftX,
+        y: item.y + shiftY,
         cx: item.x + shiftX,
         cy: item.y + shiftY,
         layerId,

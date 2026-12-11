@@ -841,6 +841,10 @@ export class CadCanvas {
           store.setSelection(selIds);
         } else if (!selIds.includes(hitObj.id)) {
           store.setSelection([hitObj.id]);
+          this._pendingClickNarrowId = null;
+        } else {
+          // Clicking an object inside a multi-selection without dragging isolates it on mouseup (Illustrator/LightBurn UX)
+          this._pendingClickNarrowId = selIds.length > hitGroupMembers.length ? hitObj.id : null;
         }
         const selObjs = store.getSelectedObjects();
         if (!selObjs.some(o => o.locked)) {
@@ -1089,8 +1093,11 @@ export class CadCanvas {
         }
         this.marqueeEnd = null;
         this.marqueeShift = false;
+      } else if (this.mode === 'drag' && !this._dragHistoryPushed && this._pendingClickNarrowId) {
+        store.setSelection([this._pendingClickNarrowId]);
       }
 
+      this._pendingClickNarrowId = null;
       this.mode = null;
       this.activeHandle = null;
       this.snapGuides = null;
