@@ -55,6 +55,7 @@
         <button id="btn-fit-bed" class="tb-btn icon-only" title="Fit Bed / Hoop (F)">⛶</button>
         <button id="btn-fit-sel" class="tb-btn icon-only" title="Zoom to Selection">🔍</button>
         <button id="btn-machine-settings" class="tb-btn laser-only" data-i18n="tb_machine" data-i18n-title="tb_machine_title" title="Setari masina & GRBL">⚙ Masina</button>
+        <button id="btn-inkscape-watch" class="tb-btn laser-only" title="Auto-Sync live cu un fisier .svg din Inkscape (se actualizeaza automat la fiecare Ctrl+S)">🔗 Inkscape Sync</button>
         <button id="btn-hoop-pill" class="tb-btn hoop-pill emb-only" title="Schimba Ghergheful Elna eXpressive 830L">Gherghef: SQ20b (200×200)</button>
         <button id="btn-lang-toggle" class="tb-btn lang-btn" title="Switch language (Romana / English)">🌐 RO</button>
         <button id="btn-shortcuts" class="tb-btn icon-only" title="Scurtaturi tastatura & Actiuni LightBurn (F1)">?</button>
@@ -724,6 +725,11 @@
       <div class="preview-stats" id="preview-stats"></div>
       <div class="preview-canvas-wrap">
         <canvas id="preview-canvas"></canvas>
+        <div class="canvas-nav-hud" style="right:10px;bottom:10px;">
+          <button type="button" id="prev-zoom-out" class="nav-hud-btn icon" title="Zoom Out">−</button>
+          <button type="button" id="prev-zoom-in" class="nav-hud-btn icon" title="Zoom In">+</button>
+          <button type="button" id="prev-zoom-reset" class="nav-hud-btn icon" title="Incadrare (Fit)">⛶</button>
+        </div>
       </div>
       <div class="preview-controls">
         <button id="prev-play" class="btn primary">▶ Play</button>
@@ -737,6 +743,7 @@
           </select>
         </label>
         <label class="chk-row"><input type="checkbox" id="prev-travels" checked /> <span id="prev-travels-lbl" data-i18n="mod_prev_travels">Arata deplasari (G0)</span></label>
+        <button id="prev-start-here" class="btn warning" title="Porneste gravarea/taierea pe laser direct din punctul ales pe slider-ul simularii (Start Here)">🔥 Porneste de aici</button>
         <button id="prev-export" class="btn success" data-i18n="mod_prev_save">💾 Salveaza G-code</button>
         <button id="prev-export-dst" class="btn hidden">💾 .DST</button>
       </div>

@@ -26,9 +26,9 @@ import {
   autoJoinPolylines,
   polygonSignedArea,
 } from '../src/geometry.js';
-import { importDXF, importGcode, importLightBurn } from '../src/importers.js';
+import { importDXF, importGcode, importLightBurn, importInkscapeSVG } from '../src/importers.js';
 import { generateGcode, generateFrameGcode } from '../src/cam.js';
-import { parseGcodeToSegments } from '../src/preview.js';
+import { parseGcodeToSegments, buildResumeGcodeFromSegment } from '../src/preview.js';
 import { buildPatternTiles, computePrintCutAlignment } from '../src/printcut.js';
 import { computeHomography, applyHomography } from '../src/camera.js';
 
@@ -494,7 +494,49 @@ assert.equal(store.state.objects.length, 1);
 assert.equal(store.toggleLockSelected(), false);
 assert.equal(store.deleteSelected(), 1, 'Unlocked object should delete cleanly');
 
-console.log('22. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
+console.log('22. Verificare Integrare Inkscape (Layere Taiere/Gravare, Grupuri, Text) & Simulator Start Here...');
+const sampleInkSvg = `<?xml version="1.0"?>
+<svg width="600mm" height="600mm" viewBox="0 0 600 600"
+  xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+  xmlns="http://www.w3.org/2000/svg">
+  <g inkscape:groupmode="layer" id="l_grav" inkscape:label="Gravare Logo">
+    <g id="grp_badge">
+      <rect id="r_in" x="50" y="500" width="40" height="30" style="fill:#22c55e;stroke:none" />
+      <circle id="c_in" cx="70" cy="515" r="8" style="fill:#22c55e;stroke:none" />
+    </g>
+    <text id="txt1" x="60" y="480" style="font-size:14mm;fill:#22c55e">ATELIER</text>
+  </g>
+  <g inkscape:groupmode="layer" id="l_cut" inkscape:label="Taiere Contur">
+    <rect id="r_cut" x="40" y="490" width="60" height="50" rx="5" style="fill:none;stroke:#ef4444" />
+  </g>
+  <g inkscape:groupmode="layer" id="l_hid" inkscape:label="Ghid ascuns" style="display:none">
+    <rect id="r_hid" x="10" y="10" width="20" height="20" style="fill:none;stroke:#000" />
+  </g>
+</svg>`;
+const inkRes = importInkscapeSVG(sampleInkSvg, { bedWidth: 600, bedHeight: 600, fileName: 'test_ink' });
+assert.equal(inkRes.objects.length, 3, `Expected 3 visible vector shapes (hidden layer skipped), got ${inkRes.objects.length}`);
+assert.equal(inkRes.textSpecs.length, 1, 'Expected 1 Inkscape text element');
+assert.equal(inkRes.textSpecs[0].text, 'ATELIER');
+const gravLayer = inkRes.layerConfigs.find(l => l.name === 'Gravare Logo');
+const cutLayer = inkRes.layerConfigs.find(l => l.name === 'Taiere Contur');
+const hidLayer = inkRes.layerConfigs.find(l => l.name === 'Ghid ascuns');
+assert.equal(gravLayer.mode, 'fill', 'Gravare layer must auto-detect Fill mode');
+assert.equal(gravLayer.airAssist, false, 'Gravare Fill layer must have Air Assist OFF');
+assert.equal(cutLayer.mode, 'line', 'Taiere layer must auto-detect Line mode');
+assert.equal(cutLayer.airAssist, true, 'Taiere Line layer must have Air Assist ON');
+assert.equal(hidLayer.show, false, 'Hidden Inkscape layer must stay hidden');
+// Group preservation check: r_in & c_in share grp_badge, r_cut is ungrouped!
+assert.ok(inkRes.objects[0].groupIds?.includes('inkgrp_grp_badge'), 'Grouped shape 1 must keep Inkscape groupId');
+assert.equal(inkRes.objects[0].groupIds[0], inkRes.objects[1].groupIds[0], 'Group siblings must share same groupId');
+assert.equal(inkRes.objects[2].groupIds, undefined, 'Ungrouped cut outline must have no groupIds');
+
+// Simulator "Start Here" resume G-code verification
+const resumeSample = buildResumeGcodeFromSegment(cam.gcode, parsed, Math.floor(parsed.segments.length / 2));
+assert.ok(resumeSample.lines.length > 5 && resumeSample.lines.length < cam.lines.length, 'Resume G-code must slice cleanly from midpoint');
+assert.ok(resumeSample.lines.some(l => l.startsWith('G0 X')), 'Resume G-code must rapid to exact start point');
+assert.ok(resumeSample.lines.some(l => l.startsWith('G1 F')), 'Resume G-code must restore active feed rate');
+
+console.log('23. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const openDivs = (html.match(/<div\b/gi) || []).length;
 const closeDivs = (html.match(/<\/div>/gi) || []).length;

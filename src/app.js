@@ -11,7 +11,7 @@ import {
   autoJoinPolylines,
 } from './geometry.js';
 import { buildVectorText, buildRichVectorText, getAllFonts, registerCustomFont, clearFontTraceCache } from './font.js';
-import { importSVG, importDXF, importGcode, importLightBurn, loadImageFile } from './importers.js';
+import { importSVG, importInkscapeSVG, importDXF, importGcode, importLightBurn, loadImageFile } from './importers.js';
 import { generateGcode, generateFrameGcode, getOriginAnchor } from './cam.js';
 import { GrblController } from './grbl.js';
 import { CadCanvas } from './canvas.js';
@@ -1164,6 +1164,7 @@ function openEmbroideryPreview(overridePlan = null) {
   $('prev-export').textContent = t('emb_btn_jef');
   $('prev-export').dataset.exportKind = 'jef';
   $('prev-export-dst').classList.remove('hidden');
+  $('prev-start-here')?.classList.add('hidden');
 
   $('preview-stats').innerHTML = `
     <span>🧵 ${isEn ? 'Stitches' : 'Impunsaturi'}: <strong>${s.stitchCount.toLocaleString()}</strong></span>
@@ -2138,11 +2139,49 @@ async function handleFiles(fileList) {
         showToast(`Importat LightBurn "${file.name}": ${toAdd.length} obiect(e) si ${res.layerConfigs.length} strat(uri).`);
       } else if (ext === 'svg') {
         const txt = await file.text();
-        const objs = importSVG(txt, { bedWidth, bedHeight, fileName: file.name.replace(/\.svg$/i, '') });
-        if (!objs.length) throw new Error('Nu au fost gasite trasee vectoriale in SVG.');
-        store.addObjects(objs);
+        const res = importInkscapeSVG(txt, {
+          bedWidth,
+          bedHeight,
+          fileName: file.name.replace(/\.svg$/i, ''),
+          preservePageCoords: true,
+        });
+        const toAdd = [...res.objects];
+        for (const ts of res.textSpecs || []) {
+          const built = buildVectorText(ts.text, ts.fontSize || 16);
+          const tobj = {
+            id: genId('text'),
+            type: 'text',
+            name: ts.name || `Text: ${ts.text.slice(0, 18)}`,
+            layerId: ts.layerId,
+            text: ts.text,
+            fontId: 'hershey',
+            fontSize: ts.fontSize || 16,
+            cx: ts.cx,
+            cy: ts.cy,
+            w: built.width,
+            h: built.height,
+            rotation: 0,
+            flipX: false,
+            flipY: false,
+          };
+          if (ts.groupIds?.length) tobj.groupIds = ts.groupIds;
+          toAdd.push(tobj);
+        }
+        if (!toAdd.length) throw new Error('Nu au fost gasite trasee vectoriale in SVG.');
+        for (const cfg of res.layerConfigs || []) {
+          const l = store.state.layers[cfg.layerId];
+          if (l && !l.isTool) {
+            if (cfg.name) l.name = `${cfg.layerId} ${cfg.name}`;
+            l.mode = cfg.mode;
+            l.airAssist = cfg.airAssist;
+            l.show = cfg.show;
+            l.output = cfg.output;
+            l.order = cfg.order;
+          }
+        }
+        store.addObjects(toAdd);
         cad.fitSelection();
-        showToast(`Importat SVG: ${objs.length} strat(uri) din ${file.name}`);
+        showToast(`Importat SVG "${file.name}": ${toAdd.length} obiecte, ${(res.layerConfigs || []).length} strat(uri).`);
       } else if (ext === 'dxf') {
         const txt = await file.text();
         const objs = importDXF(txt, { bedWidth, bedHeight, fileName: file.name.replace(/\.dxf$/i, '') });
@@ -2262,6 +2301,7 @@ function openPreviewModal(overrideGcode = null) {
   $('prev-export').textContent = t('mod_prev_save');
   $('prev-export').dataset.exportKind = 'gcode';
   $('prev-export-dst').classList.add('hidden');
+  $('prev-start-here')?.classList.remove('hidden');
 
   const s = stats;
   $('preview-stats').innerHTML = `
@@ -2527,17 +2567,18 @@ function bindAllActions() {
     if (!loadedExternalGcode) return;
     const b = loadedExternalGcode.parsed.bounds;
     const sMax = store.state.machine.sMax || 1000;
-    const fS = Math.round(((store.state.machine.framePower || 1.0) / 100) * sMax);
+    const fOn = store.state.machine.frameFire !== false;
+    const fS = fOn ? Math.max(1, Math.round((Math.max(1, Math.min(5, store.state.machine.framePower || 2.0)) / 100) * sMax)) : 0;
     const fF = store.state.machine.frameSpeed || 3000;
     const cmds = [
       'G21', 'G90', 'M5',
       `G0 X${b.minX.toFixed(2)} Y${b.minY.toFixed(2)}`,
-      ...(fS > 0 ? [`M3 S${fS}`] : []),
-      `G1 X${b.maxX.toFixed(2)} Y${b.minY.toFixed(2)} F${fF}`,
-      `G1 X${b.maxX.toFixed(2)} Y${b.maxY.toFixed(2)} F${fF}`,
-      `G1 X${b.minX.toFixed(2)} Y${b.maxY.toFixed(2)} F${fF}`,
-      `G1 X${b.minX.toFixed(2)} Y${b.minY.toFixed(2)} F${fF}`,
-      'M5',
+      ...(fS > 0 ? [`G1 F${fF}`, `M3 S${fS}`] : []),
+      `${fS > 0 ? 'G1' : 'G0'} X${b.maxX.toFixed(2)} Y${b.minY.toFixed(2)}${fS > 0 ? ` S${fS} F${fF}` : ''}`,
+      `${fS > 0 ? 'G1' : 'G0'} X${b.maxX.toFixed(2)} Y${b.maxY.toFixed(2)}${fS > 0 ? ` S${fS} F${fF}` : ''}`,
+      `${fS > 0 ? 'G1' : 'G0'} X${b.minX.toFixed(2)} Y${b.maxY.toFixed(2)}${fS > 0 ? ` S${fS} F${fF}` : ''}`,
+      `${fS > 0 ? 'G1' : 'G0'} X${b.minX.toFixed(2)} Y${b.minY.toFixed(2)}${fS > 0 ? ` S${fS} F${fF}` : ''}`,
+      'M5', 'G0',
     ];
     await grbl.streamGcode(cmds);
   });
@@ -2549,6 +2590,179 @@ function bindAllActions() {
     } catch (err) {
       showToast(err.message, 4000);
     }
+  });
+  $('prev-zoom-in')?.addEventListener('click', () => simulator.zoomBy(1.3));
+  $('prev-zoom-out')?.addEventListener('click', () => simulator.zoomBy(1 / 1.3));
+  $('prev-zoom-reset')?.addEventListener('click', () => simulator.resetView());
+  $('prev-start-here')?.addEventListener('click', async () => {
+    if (simulator.simMode !== 'laser') return;
+    const resume = simulator.getResumeGcode();
+    if (!resume || !resume.lines.length) return showToast('Nu exista G-code de reluat.');
+    if (!grbl.connected) {
+      showToast('Conecteaza laserul USB mai intai (sau apasa Salveaza G-code).', 3800);
+      return;
+    }
+    const pct = Math.round(simulator.progress * 100);
+    const msg = resume.startSegIdx > 0
+      ? `Pornesti gravarea/taierea de la ${pct}% (segment ${resume.startSegIdx + 1}, X${resume.startPos.x.toFixed(1)} Y${resume.startPos.y.toFixed(1)}mm)?`
+      : 'Pornesti intreaga lucrare pe laser de la inceput (0%)?';
+    if (!confirm(msg)) return;
+    closeModal('modal-preview');
+    try {
+      await grbl.streamGcode(resume.lines);
+      showToast(`Pornit laserul de la ${pct}% (${resume.lines.length} linii)!`);
+    } catch (err) {
+      showToast(err.message, 4500);
+    }
+  });
+
+  // ---------- Inkscape Live Auto-Sync (Ctrl+S Watcher — Local Server + Direct File Handle!) ----------
+  let inkSyncedSourceKey = '';
+  let inkServerVersion = 0;
+  let inkFileHandle = null;
+  let inkFileLastModified = 0;
+  let inkPollTimer = null;
+
+  const updateInkSyncButton = (label = '') => {
+    const btn = $('btn-inkscape-watch');
+    if (!btn) return;
+    if (label) {
+      btn.textContent = `🟢 Sync: ${label.slice(0, 14)}`;
+      btn.classList.add('emb-accent');
+      btn.title = `Auto-Sync activ cu Inkscape (${label}) — se actualizeaza la fiecare Ctrl+S. Click pentru oprire/schimbare.`;
+    } else {
+      btn.textContent = '🔗 Inkscape Sync';
+      btn.classList.remove('emb-accent');
+      btn.title = 'Auto-Sync live cu un fisier .svg din Inkscape (se actualizeaza automat la fiecare Ctrl+S)';
+    }
+  };
+
+  const applyInkscapeSyncedSvg = (svgText, sourceName = 'Inkscape', sourceKey = '') => {
+    const { bedWidth, bedHeight } = store.state.machine;
+    const res = importInkscapeSVG(svgText, {
+      bedWidth,
+      bedHeight,
+      fileName: sourceName,
+      preservePageCoords: true,
+    });
+    const toAdd = [...res.objects];
+    for (const ts of res.textSpecs || []) {
+      const built = buildVectorText(ts.text, ts.fontSize || 16);
+      const tobj = {
+        id: genId('text'),
+        type: 'text',
+        name: ts.name || `Text: ${ts.text.slice(0, 18)}`,
+        layerId: ts.layerId,
+        text: ts.text,
+        fontId: 'hershey',
+        fontSize: ts.fontSize || 16,
+        cx: ts.cx,
+        cy: ts.cy,
+        w: built.width,
+        h: built.height,
+        rotation: 0,
+        flipX: false,
+        flipY: false,
+      };
+      if (ts.groupIds?.length) tobj.groupIds = ts.groupIds;
+      toAdd.push(tobj);
+    }
+
+    const isSameFileResync = !!(sourceKey && sourceKey === inkSyncedSourceKey);
+    inkSyncedSourceKey = sourceKey || sourceName;
+
+    // Apply Inkscape layer names, visibility & Cut/Fill mode — while preserving user-tuned speed/power on re-sync!
+    for (const cfg of res.layerConfigs || []) {
+      const l = store.state.layers[cfg.layerId];
+      if (l && !l.isTool) {
+        if (cfg.name) l.name = `${cfg.layerId} ${cfg.name}`;
+        l.show = cfg.show;
+        l.output = cfg.output;
+        l.order = cfg.order;
+        if (!isSameFileResync) {
+          l.mode = cfg.mode;
+          l.airAssist = cfg.airAssist;
+        }
+      }
+    }
+
+    store.pushHistory();
+    store.state.projectName = sourceName;
+    store.state.objects = toAdd;
+    store.state.editor.selectedIds = [];
+    store.state.job.jobOrigin = 'bl';
+    if (store.state.job.startFrom === 'absolute') {
+      store.state.job.startFrom = 'current';
+      if ($('sel-start-from')) $('sel-start-from').value = 'current';
+    }
+    store.notify('objects');
+    if (!isSameFileResync && toAdd.length) cad.fitBed();
+    else cad.render();
+    showToast(`🔄 Inkscape Sync (${sourceName}): ${toAdd.length} obiecte, ${(res.layerConfigs || []).length} strat(uri).`);
+  };
+
+  // Poll BOTH local BurnStitch server bridge (launched from Inkscape extension) AND direct browser file handle!
+  let serverSyncReachable = true;
+  const pollInkscapeSync = async () => {
+    if (inkFileHandle) {
+      try {
+        const f = await inkFileHandle.getFile();
+        if (f.lastModified > inkFileLastModified) {
+          inkFileLastModified = f.lastModified;
+          const txt = await f.text();
+          if (txt && txt.includes('<svg')) {
+            applyInkscapeSyncedSvg(txt, f.name.replace(/\.svg$/i, ''), `handle:${f.name}`);
+          }
+        }
+      } catch { /* retry next tick */ }
+    }
+    if (serverSyncReachable && (location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      try {
+        const resp = await fetch(`/api/inkscape-sync/poll?since=${inkServerVersion}`, { cache: 'no-store' });
+        if (!resp.ok) { serverSyncReachable = false; return; }
+        const data = await resp.json();
+        if (data.filePath && !inkFileHandle) {
+          updateInkSyncButton(data.projectName || 'Inkscape');
+        }
+        if (data.changed && data.svg) {
+          inkServerVersion = data.version;
+          applyInkscapeSyncedSvg(data.svg, data.projectName || 'Inkscape', `server:${data.filePath || data.projectName}`);
+        }
+      } catch {
+        serverSyncReachable = false;
+      }
+    }
+  };
+  inkPollTimer = setInterval(pollInkscapeSync, 550);
+  setTimeout(pollInkscapeSync, 250);
+
+  $('btn-inkscape-watch')?.addEventListener('click', async () => {
+    if (inkFileHandle) {
+      inkFileHandle = null;
+      inkFileLastModified = 0;
+      updateInkSyncButton('');
+      showToast('Inkscape Auto-Sync oprit.');
+      return;
+    }
+    if (typeof window.showOpenFilePicker === 'function') {
+      try {
+        const [handle] = await window.showOpenFilePicker({
+          multiple: false,
+          types: [{ description: 'Inkscape SVG (.svg)', accept: { 'image/svg+xml': ['.svg'] } }],
+        });
+        inkFileHandle = handle;
+        const f = await handle.getFile();
+        inkFileLastModified = f.lastModified;
+        const txt = await f.text();
+        updateInkSyncButton(f.name.replace(/\.svg$/i, ''));
+        applyInkscapeSyncedSvg(txt, f.name.replace(/\.svg$/i, ''), `handle:${f.name}`);
+        showToast(`🟢 Auto-Sync activ pe "${f.name}" — apasa Ctrl+S in Inkscape pentru actualizare automata!`, 4500);
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    showToast('Foloseste extensia Extensions -> BurnStitch din Inkscape sau Chrome/Edge pentru Auto-Sync.');
   });
   $('prev-play').addEventListener('click', () => {
     if (simulator.playing) {

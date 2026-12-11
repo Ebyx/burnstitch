@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<keys name="BurnStitch - Adobe Illustrator Profile" xmlns:xi="http://www.w3.org/2001/XInclude">
+  <!-- Inherit Inkscape 1.4's built-in Adobe Illustrator CC keymap -->
+  <xi:include href="adobe-illustrator-cs2.xml" />
+
+  <!-- ================================================================
+       ADOBE ILLUSTRATOR MOUSE & CONSTRAINT MODIFIERS (Inkscape 1.4.4)
+       - Shift + Drag: constrain horizontal/vertical (0/90 deg)
+       - Shift + Resize/Rotate: lock proportions & 15 deg angle steps
+       - Alt + Resize: scale from center
+       - Alt + Scroll: zoom in/out (Touchpad pinch also zooms natively!)
+       - Ctrl while transforming: temporarily suspend snapping
+       ================================================================ -->
+  <modifier action="canvas-pan-y"     modifiers="" />
+  <modifier action="canvas-pan-x"     modifiers="Shift" />
+  <modifier action="canvas-zoom"      modifiers="Alt" />
+  <modifier action="canvas-rotate"    modifiers="Shift,Ctrl" />
+
+  <modifier action="select-add-to"    modifiers="Shift" />
+  <modifier action="select-in-groups" modifiers="Ctrl" />
+  <modifier action="move-confine"     modifiers="Shift" />
+  <modifier action="move-increment"   modifiers="Alt" />
+  <modifier action="trans-confine"    modifiers="Shift" />
+  <modifier action="trans-off-center" modifiers="Alt" />
+  <modifier action="trans-increment"  modifiers="Ctrl,Alt" />
+  <modifier action="trans-snapping"   modifiers="Ctrl" />
+
+  <!-- Extra Illustrator CC shortcuts (Undo/Redo, Paste in Place, Duplicate, Zoom/Hand, Lock, Outlines) -->
+  <bind gaction="win.tool-switch('Zoom')"         keys="z" />
+  <bind gaction="doc.redo"                        keys="&lt;primary&gt;&lt;shift&gt;z, &lt;primary&gt;y" />
+  <bind gaction="win.paste-in-place"              keys="&lt;primary&gt;f, &lt;primary&gt;&lt;shift&gt;v" />
+  <bind gaction="app.duplicate"                   keys="&lt;primary&gt;d" />
+  <bind gaction="app.selection-group"             keys="&lt;primary&gt;g" />
+  <bind gaction="app.selection-ungroup"           keys="&lt;primary&gt;&lt;shift&gt;g, &lt;primary&gt;u" />
+  <bind gaction="app.object-to-path"              keys="&lt;primary&gt;&lt;shift&gt;o" />
+  <bind gaction="app.selection-make-bitmap-copy"  keys="&lt;primary&gt;&lt;alt&gt;b" />
+</keys>

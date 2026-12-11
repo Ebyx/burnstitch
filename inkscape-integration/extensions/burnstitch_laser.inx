@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<inkscape-extension xmlns="http://www.inkscape.org/namespace/inkscape/extension">
+  <name>🔥 Panou Laser (Auto-Sync Ctrl+S)</name>
+  <id>org.burnstitch.laser</id>
+  <param name="info" type="description">Trimite documentul curent in Panoul Laser BurnStitch (Mecpow X5 Pro, COM5, Simulator cu Zoom &amp; Start Here, Librarie Materiale). Daca documentul este salvat pe disc, BurnStitch il va actualiza automat la fiecare Ctrl+S in Inkscape!</param>
+  <param name="svg_path" type="path" mode="file" filetypes="svg" gui-text="Fisier SVG pentru Auto-Sync Ctrl+S (optional — gol = detecteaza automat):"></param>
+  <param name="open_window" type="bool" gui-text="Deschide fereastra dedicata BurnStitch (stil plugin desktop)">true</param>
+  <effect needs-live-preview="false">
+    <object-type>all</object-type>
+    <effects-menu>
+      <submenu name="BurnStitch" />
+    </effects-menu>
+  </effect>
+  <script>
+    <command location="inx" interpreter="python">burnstitch_laser.py</command>
+  </script>
+</inkscape-extension>

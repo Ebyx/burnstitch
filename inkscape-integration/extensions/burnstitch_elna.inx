@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<inkscape-extension xmlns="http://www.inkscape.org/namespace/inkscape/extension">
+  <name>📤 Trimite in EmbroideryEditor (.JEF / Elna 830L)</name>
+  <id>org.burnstitch.elna</id>
+  <param name="info" type="description">Deschide direct fisierul .JEF exportat din Ink/Stitch (sau trimite desenul in BurnStitch Broderie) direct in Elna EmbroideryEditor pentru transfer prin cablu USB.</param>
+  <param name="jef_path" type="path" mode="file" filetypes="jef" gui-text="Fisier .JEF de deschis (optional — gol = cauta automat cel mai recent .JEF):"></param>
+  <effect needs-live-preview="false">
+    <object-type>all</object-type>
+    <effects-menu>
+      <submenu name="BurnStitch" />
+    </effects-menu>
+  </effect>
+  <script>
+    <command location="inx" interpreter="python">burnstitch_elna.py</command>
+  </script>
+</inkscape-extension>

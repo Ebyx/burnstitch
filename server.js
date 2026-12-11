@@ -40,7 +40,84 @@ function findEmbroideryEditorExe() {
 }
 
 const server = http.createServer((req, res) => {
-  const urlPath = (req.url || '/').split('?')[0];
+  const fullUrl = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
+  const urlPath = fullUrl.pathname;
+
+  // --- Inkscape Live Auto-Sync (Ctrl+S File Watcher!) ---
+  if (!server._inkState) {
+    server._inkState = { version: 0, filePath: '', projectName: '', svg: '', lastMtimeMs: 0, updatedAt: 0 };
+  }
+  const ink = server._inkState;
+
+  const refreshWatchedInkFile = () => {
+    if (!ink.filePath) return;
+    try {
+      const st = fs.statSync(ink.filePath);
+      if (st.mtimeMs > ink.lastMtimeMs + 1) {
+        const content = fs.readFileSync(ink.filePath, 'utf8');
+        if (content && content.includes('<svg')) {
+          ink.svg = content;
+          ink.lastMtimeMs = st.mtimeMs;
+          ink.version += 1;
+          ink.updatedAt = Date.now();
+        }
+      }
+    } catch { /* file might be mid-write during Ctrl+S; retry on next poll */ }
+  };
+
+  if (req.method === 'POST' && urlPath === '/api/inkscape-sync') {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      try {
+        const data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        if (data.filePath && fs.existsSync(data.filePath)) {
+          ink.filePath = data.filePath;
+          try { ink.lastMtimeMs = fs.statSync(data.filePath).mtimeMs; } catch { ink.lastMtimeMs = Date.now(); }
+        }
+        if (typeof data.svg === 'string' && data.svg.trim()) {
+          ink.svg = data.svg;
+        } else if (ink.filePath && fs.existsSync(ink.filePath)) {
+          ink.svg = fs.readFileSync(ink.filePath, 'utf8');
+        }
+        ink.projectName = data.projectName || (ink.filePath ? path.basename(ink.filePath, path.extname(ink.filePath)) : 'Inkscape');
+        ink.version += 1;
+        ink.updatedAt = Date.now();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, version: ink.version, watching: !!ink.filePath, filePath: ink.filePath }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && urlPath === '/api/inkscape-sync/poll') {
+    refreshWatchedInkFile();
+    const since = Number(fullUrl.searchParams.get('since') || '0');
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+    if (ink.version > since && ink.svg) {
+      res.end(JSON.stringify({
+        changed: true,
+        version: ink.version,
+        filePath: ink.filePath,
+        projectName: ink.projectName,
+        svg: ink.svg,
+        updatedAt: ink.updatedAt,
+      }));
+    } else {
+      res.end(JSON.stringify({ changed: false, version: ink.version, filePath: ink.filePath, projectName: ink.projectName }));
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && urlPath === '/api/inkscape-stop-watch') {
+    ink.filePath = '';
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
 
   // Local capability probe
   if (req.method === 'GET' && urlPath === '/api/local-capabilities') {

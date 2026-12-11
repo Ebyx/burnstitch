@@ -1667,3 +1667,376 @@ export function importLightBurn(xmlText, { bedWidth = 600, bedHeight = 600, file
 
   return { objects, bitmapSpecs, textSpecs, layerConfigs };
 }
+
+// ---------- Rich Inkscape SVG Importer (Preserves Layers, Groups, Cut vs Fill Mode, Visibility & Text!) ----------
+
+function parseStyleProps(attrs = {}) {
+  const props = {};
+  const style = attrs.style || '';
+  for (const part of style.split(';')) {
+    const idx = part.indexOf(':');
+    if (idx > 0) {
+      props[part.slice(0, idx).trim().toLowerCase()] = part.slice(idx + 1).trim();
+    }
+  }
+  for (const k of ['fill', 'stroke', 'stroke-width', 'display', 'visibility', 'opacity', 'font-size', 'font-family', 'text-anchor']) {
+    if (attrs[k] !== undefined && props[k] === undefined) props[k] = attrs[k];
+  }
+  return props;
+}
+
+function collectXmlText(node) {
+  let out = node.text || '';
+  for (const ch of node.children || []) {
+    const t = collectXmlText(ch);
+    if (t) out += (out && ch.tag.toLowerCase().endsWith('tspan') && ch.attrs?.['sodipodi:role'] === 'line' ? '\n' : '') + t;
+  }
+  return out;
+}
+
+function inferLayerModeFromLabel(label = '') {
+  const s = String(label).toLowerCase();
+  if (/cadru|ghid|tool|referint|guide|frame|jig/.test(s)) return { mode: 'tool', isTool: true, airAssist: false };
+  if (/taiere|tăiere|cut|decup|contur|outline|line/.test(s)) return { mode: 'line', airAssist: true };
+  if (/grav|engrav|fill|umpler|scan|marc|etch|raster/.test(s)) return { mode: 'fill', airAssist: false };
+  return null;
+}
+
+/**
+ * Parses an Inkscape SVG preserving:
+ * - Inkscape Layers (`inkscape:groupmode="layer"`, `inkscape:label`, visibility, order)
+ * - Auto Cut (`line` + Air Assist ON) vs Engrave (`fill` + Air Assist OFF) per layer
+ * - Nested Groups (`<g>` -> `obj.groupIds`)
+ * - Individual shapes (`path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`) & `<text>`
+ * Returns { objects, textSpecs, layerConfigs, pageWidthMm, pageHeightMm }
+ */
+export function importInkscapeSVG(svgText, {
+  bedWidth = 600,
+  bedHeight = 600,
+  fileName = 'Inkscape',
+  preservePageCoords = true,
+} = {}) {
+  const tree = parseSimpleXml(svgText);
+  const svg = tree.children.find(c => c.tag.toLowerCase() === 'svg' || c.tag.toLowerCase().endsWith(':svg')) || tree;
+  if (!svg || !svg.attrs) throw new Error('Fisierul SVG nu este valid.');
+
+  const vbAttr = svg.attrs.viewBox || svg.attrs.viewbox;
+  let vb = null;
+  if (vbAttr) {
+    const nums = vbAttr.trim().split(/[\s,]+/).map(Number);
+    if (nums.length === 4 && nums[2] > 0 && nums[3] > 0) {
+      vb = { x: nums[0], y: nums[1], w: nums[2], h: nums[3] };
+    }
+  }
+  const pageWidthMm = parseSvgLengthMm(svg.attrs.width, vb ? vb.w * (25.4 / 96) : 210);
+  const pageHeightMm = parseSvgLengthMm(svg.attrs.height, vb ? vb.h * (25.4 / 96) : 297);
+
+  let rootMat = MAT_ID;
+  if (vb) {
+    const sx = pageWidthMm / vb.w;
+    const sy = pageHeightMm / vb.h;
+    rootMat = [sx, 0, 0, sy, -vb.x * sx, -vb.y * sy];
+  } else {
+    const pxToMm = 25.4 / 96;
+    rootMat = [pxToMm, 0, 0, pxToMm, 0, 0];
+  }
+
+  // Track Inkscape layers cleanly so distinct Inkscape layers map to distinct BurnStitch layers
+  const usedPaletteIds = new Set();
+  const paletteSlots = LAYER_PALETTE.filter(p => !p.isTool).map(p => p.id);
+  const inkLayers = new Map(); // inkLayerKey -> { key, label, layerId, show, order, hasFill, hasStroke, firstRgb, labelMode }
+  let layerOrderCounter = 0;
+
+  const allocLayerSlot = (preferredId, isTool = false) => {
+    if (isTool) return 'T1';
+    if (preferredId && preferredId !== 'T1' && !usedPaletteIds.has(preferredId)) {
+      usedPaletteIds.add(preferredId);
+      return preferredId;
+    }
+    for (const id of paletteSlots) {
+      if (!usedPaletteIds.has(id)) {
+        usedPaletteIds.add(id);
+        return id;
+      }
+    }
+    return preferredId || 'C00';
+  };
+
+  const ensureInkLayer = (key, label, show = true, preferredRgb = null) => {
+    if (inkLayers.has(key)) {
+      const existing = inkLayers.get(key);
+      if (!existing.firstRgb && preferredRgb) existing.firstRgb = preferredRgb;
+      return existing;
+    }
+    const labelMode = inferLayerModeFromLabel(label);
+    const prefId = labelMode?.isTool
+      ? 'T1'
+      : (preferredRgb ? matchLayerColor(preferredRgb) : (labelMode?.mode === 'fill' ? 'C03' : labelMode?.mode === 'line' ? 'C02' : null));
+    const entry = {
+      key,
+      label: label || key,
+      layerId: allocLayerSlot(prefId, !!labelMode?.isTool),
+      show,
+      order: layerOrderCounter++,
+      hasFill: false,
+      hasStroke: false,
+      firstRgb: preferredRgb,
+      labelMode,
+    };
+    inkLayers.set(key, entry);
+    return entry;
+  };
+
+  const rawItems = []; // { kind: 'vector'|'text', subpaths?, text?, fontSize?, x?, y?, layerKey, name, groupIds, fillRgb, strokeRgb }
+  let grpCounter = 0;
+
+  function walk(node, parentMat, parentStyle, curLayerKey, curLayerShow, groupStack) {
+    const tag = (node.tag || '').toLowerCase().replace(/^[^:]+:/, '');
+    if (['defs', 'clippath', 'mask', 'style', 'metadata', 'namedview', 'title', 'desc'].includes(tag)) return;
+
+    const attrs = node.attrs || {};
+    const style = { ...parentStyle, ...parseStyleProps(attrs) };
+    const isHidden = style.display === 'none' || style.visibility === 'hidden';
+    const localMat = parseSvgTransform(attrs.transform);
+    const mat = matMul(parentMat, localMat);
+
+    const groupMode = attrs['inkscape:groupmode'] || '';
+    const label = attrs['inkscape:label'] || attrs.id || '';
+
+    if (tag === 'g' && groupMode === 'layer') {
+      const lKey = attrs.id || `layer_${layerOrderCounter}`;
+      const layerVis = curLayerShow && !isHidden;
+      ensureInkLayer(lKey, label || `Layer ${layerOrderCounter + 1}`, layerVis, null);
+      for (const ch of node.children || []) {
+        walk(ch, mat, style, lKey, layerVis, groupStack);
+      }
+      return;
+    }
+
+    if (isHidden) return;
+
+    let nextGroupStack = groupStack;
+    if (tag === 'g') {
+      const gid = `inkgrp_${attrs.id || (++grpCounter)}`;
+      nextGroupStack = [...groupStack, gid];
+      for (const ch of node.children || []) {
+        walk(ch, mat, style, curLayerKey, curLayerShow, nextGroupStack);
+      }
+      return;
+    }
+
+    const strokeRgb = parseHexOrRgb(style.stroke);
+    const fillRgb = style.fill === undefined ? [0, 0, 0] : parseHexOrRgb(style.fill);
+    const shapeRgb = strokeRgb || fillRgb || null;
+    const activeLayerKey = curLayerKey || `color_${matchLayerColor(shapeRgb)}`;
+    const layerMeta = ensureInkLayer(
+      activeLayerKey,
+      curLayerKey ? undefined : `Strat ${matchLayerColor(shapeRgb)}`,
+      curLayerShow,
+      shapeRgb
+    );
+
+    const pushVector = (sps) => {
+      if (!sps || !sps.length) return;
+      const worldSps = sps.map(sp => ({
+        closed: sp.closed,
+        points: sp.points.map(p => matApply(mat, p.x, p.y)),
+      }));
+      if (fillRgb) layerMeta.hasFill = true;
+      if (strokeRgb) layerMeta.hasStroke = true;
+      rawItems.push({
+        kind: 'vector',
+        subpaths: worldSps,
+        layerKey: activeLayerKey,
+        name: label || `${fileName}`,
+        groupIds: nextGroupStack.length ? [...nextGroupStack] : undefined,
+      });
+    };
+
+    if (tag === 'path') {
+      if (attrs.d) pushVector(parseSvgPathData(attrs.d));
+    } else if (tag === 'rect') {
+      const x = parseFloat(attrs.x || 0);
+      const y = parseFloat(attrs.y || 0);
+      const w = parseFloat(attrs.width || 0);
+      const h = parseFloat(attrs.height || 0);
+      const rx = Math.min(w / 2, Math.max(0, parseFloat(attrs.rx || attrs.ry || 0)));
+      const ry = Math.min(h / 2, Math.max(0, parseFloat(attrs.ry || attrs.rx || 0)));
+      if (w > 0 && h > 0) {
+        if (rx > 0.01 && ry > 0.01) {
+          const pts = [];
+          const corners = [
+            { cx: x + w - rx, cy: y + ry, a0: -Math.PI / 2, a1: 0 },
+            { cx: x + w - rx, cy: y + h - ry, a0: 0, a1: Math.PI / 2 },
+            { cx: x + rx, cy: y + h - ry, a0: Math.PI / 2, a1: Math.PI },
+            { cx: x + rx, cy: y + ry, a0: Math.PI, a1: Math.PI * 1.5 },
+          ];
+          for (const c of corners) {
+            for (let i = 0; i <= 8; i++) {
+              const a = c.a0 + ((c.a1 - c.a0) * i) / 8;
+              pts.push({ x: c.cx + Math.cos(a) * rx, y: c.cy + Math.sin(a) * ry });
+            }
+          }
+          pushVector([{ closed: true, points: pts }]);
+        } else {
+          pushVector([{
+            closed: true,
+            points: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }],
+          }]);
+        }
+      }
+    } else if (tag === 'circle') {
+      const cx = parseFloat(attrs.cx || 0), cy = parseFloat(attrs.cy || 0), r = parseFloat(attrs.r || 0);
+      if (r > 0) {
+        const pts = [];
+        for (let i = 0; i < 64; i++) {
+          const a = (i / 64) * Math.PI * 2;
+          pts.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+        }
+        pushVector([{ closed: true, points: pts }]);
+      }
+    } else if (tag === 'ellipse') {
+      const cx = parseFloat(attrs.cx || 0), cy = parseFloat(attrs.cy || 0);
+      const rx = parseFloat(attrs.rx || 0), ry = parseFloat(attrs.ry || 0);
+      if (rx > 0 && ry > 0) {
+        const pts = [];
+        for (let i = 0; i < 64; i++) {
+          const a = (i / 64) * Math.PI * 2;
+          pts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
+        }
+        pushVector([{ closed: true, points: pts }]);
+      }
+    } else if (tag === 'line') {
+      const x1 = parseFloat(attrs.x1 || 0), y1 = parseFloat(attrs.y1 || 0);
+      const x2 = parseFloat(attrs.x2 || 0), y2 = parseFloat(attrs.y2 || 0);
+      pushVector([{ closed: false, points: [{ x: x1, y: y1 }, { x: x2, y: y2 }] }]);
+    } else if (tag === 'polyline' || tag === 'polygon') {
+      const nums = (attrs.points || '').trim().split(/[\s,]+/).map(Number);
+      const pts = [];
+      for (let i = 0; i + 1 < nums.length; i += 2) pts.push({ x: nums[i], y: nums[i + 1] });
+      if (pts.length >= 2) pushVector([{ closed: tag === 'polygon', points: pts }]);
+    } else if (tag === 'text') {
+      const txt = collectXmlText(node).trim();
+      if (txt) {
+        const tx = parseFloat(attrs.x || node.children?.[0]?.attrs?.x || 0);
+        const ty = parseFloat(attrs.y || node.children?.[0]?.attrs?.y || 0);
+        const pos = matApply(mat, tx, ty);
+        const scaleY = Math.hypot(mat[2], mat[3]) || 1;
+        const rawFs = parseSvgLengthMm(style['font-size'], null) || parseFloat(style['font-size'] || 12) * scaleY;
+        const fontSize = Math.max(4, Math.min(200, rawFs || 16));
+        if (fillRgb) layerMeta.hasFill = true;
+        if (strokeRgb) layerMeta.hasStroke = true;
+        rawItems.push({
+          kind: 'text',
+          text: txt,
+          fontSize,
+          x: pos.x,
+          y: pos.y,
+          layerKey: activeLayerKey,
+          name: label || `Text: ${txt.slice(0, 16)}`,
+          groupIds: nextGroupStack.length ? [...nextGroupStack] : undefined,
+        });
+      }
+      return;
+    }
+
+    for (const ch of node.children || []) {
+      walk(ch, mat, style, curLayerKey, curLayerShow, nextGroupStack);
+    }
+  }
+
+  walk(svg, rootMat, {}, null, true, []);
+
+  // Flip Y (SVG Y-down -> BurnStitch Y-up Cartesian mm using Inkscape page height!)
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const flipY = (y) => pageHeightMm - y;
+
+  for (const item of rawItems) {
+    if (item.kind === 'vector') {
+      for (const sp of item.subpaths) {
+        for (const p of sp.points) {
+          p.y = flipY(p.y);
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        }
+      }
+    } else if (item.kind === 'text') {
+      item.y = flipY(item.y) + item.fontSize * 0.35;
+      if (item.x < minX) minX = item.x;
+      if (item.x > maxX) maxX = item.x;
+      if (item.y < minY) minY = item.y;
+      if (item.y > maxY) maxY = item.y;
+    }
+  }
+
+  if (!isFinite(minX)) {
+    return { objects: [], textSpecs: [], layerConfigs: [], pageWidthMm, pageHeightMm };
+  }
+
+  // Keep 1:1 Inkscape page coordinates when drawing fits on the bed; otherwise center cleanly on bed!
+  const fitsBed = preservePageCoords && minX >= -1 && minY >= -1 && maxX <= bedWidth + 1 && maxY <= bedHeight + 1;
+  const shiftX = fitsBed ? 0 : ((bedWidth - (maxX - minX)) / 2 - minX);
+  const shiftY = fitsBed ? 0 : ((bedHeight - (maxY - minY)) / 2 - minY);
+
+  // Build layerConfigs preserving Inkscape layer labels, Cut vs Fill detection, and visibility
+  const layerConfigs = [];
+  for (const l of inkLayers.values()) {
+    let mode = 'line';
+    let airAssist = true;
+    if (l.labelMode) {
+      mode = l.labelMode.mode;
+      airAssist = l.labelMode.airAssist;
+    } else if (l.hasFill && l.hasStroke) {
+      mode = 'fill+line';
+      airAssist = false;
+    } else if (l.hasFill && !l.hasStroke) {
+      mode = 'fill';
+      airAssist = false;
+    } else {
+      mode = 'line';
+      airAssist = true;
+    }
+    layerConfigs.push({
+      layerId: l.layerId,
+      inkKey: l.key,
+      name: l.label,
+      mode,
+      airAssist,
+      show: l.show,
+      output: l.show && mode !== 'tool',
+      order: l.order,
+    });
+  }
+
+  const objects = [];
+  const textSpecs = [];
+  for (const item of rawItems) {
+    const lMeta = inkLayers.get(item.layerKey);
+    const layerId = lMeta ? lMeta.layerId : 'C00';
+    if (item.kind === 'vector') {
+      const shifted = item.subpaths.map(sp => ({
+        closed: sp.closed,
+        points: sp.points.map(p => ({ x: p.x + shiftX, y: p.y + shiftY })),
+      }));
+      const obj = createPathObjectFromWorldSubpaths(shifted, { name: item.name, layerId });
+      if (obj) {
+        if (item.groupIds?.length) obj.groupIds = item.groupIds;
+        objects.push(obj);
+      }
+    } else if (item.kind === 'text') {
+      textSpecs.push({
+        text: item.text,
+        fontSize: item.fontSize,
+        cx: item.x + shiftX,
+        cy: item.y + shiftY,
+        layerId,
+        name: item.name,
+        groupIds: item.groupIds,
+      });
+    }
+  }
+
+  return { objects, textSpecs, layerConfigs, pageWidthMm, pageHeightMm };
+}

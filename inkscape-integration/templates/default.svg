@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="600mm"
+   height="600mm"
+   viewBox="0 0 600 600"
+   version="1.1"
+   id="burnstitch-template"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#181e29"
+     bordercolor="#38bdf8"
+     borderopacity="0.85"
+     inkscape:showpageshadow="false"
+     inkscape:pageopacity="1"
+     inkscape:pagecheckerboard="false"
+     inkscape:deskcolor="#0f141c"
+     inkscape:document-units="mm"
+     showgrid="true"
+     inkscape:current-layer="layer-taiere">
+    <inkscape:grid
+       id="grid1"
+       units="mm"
+       originx="0"
+       originy="0"
+       spacingx="5"
+       spacingy="5"
+       empspacing="10"
+       color="#38bdf8"
+       opacity="0.12"
+       empcolor="#38bdf8"
+       empopacity="0.28" />
+  </sodipodi:namedview>
+  <g inkscape:groupmode="layer" id="layer-gravare" inkscape:label="Gravare (Fill)" />
+  <g inkscape:groupmode="layer" id="layer-taiere" inkscape:label="Taiere (Line)" />
+</svg>

@@ -12,6 +12,8 @@ export function parseGcodeToSegments(gcodeText, sMax = 1000, travelSpeed = 8000)
   let relative = false;
   let unitScale = 1.0;
   let laserModeOn = false;
+  let laserCmd = 'M4';
+  let airCmd = null; // 'M7' | 'M8' | null
   let sVal = 0;
   let feed = 1000;
   let motionMode = 0; // 0 = G0, 1 = G1, 2 = G2, 3 = G3
@@ -35,6 +37,7 @@ export function parseGcodeToSegments(gcodeText, sMax = 1000, travelSpeed = 8000)
     }
   };
 
+  let curLineIdx = 0;
   const pushSeg = (ax, ay, bx, by, isBurn, powerNorm) => {
     const d = Math.hypot(bx - ax, by - ay);
     if (d <= 1e-4) return;
@@ -46,12 +49,23 @@ export function parseGcodeToSegments(gcodeText, sMax = 1000, travelSpeed = 8000)
       travelDistMm += d;
       estimatedSec += (d / Math.max(100, travelSpeed)) * 60 + 0.01;
     }
-    segments.push({ x0: ax, y0: ay, x1: bx, y1: by, rapid: !isBurn, powerNorm, distMm: d, cumDist });
+    segments.push({
+      x0: ax, y0: ay, x1: bx, y1: by,
+      rapid: !isBurn, powerNorm, distMm: d, cumDist,
+      lineIdx: curLineIdx,
+      relative,
+      laserCmd,
+      airCmd,
+      feed,
+      sVal,
+    });
     updateBounds(ax, ay);
     updateBounds(bx, by);
   };
 
-  for (const raw of lines) {
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    curLineIdx = lineIdx;
+    const raw = lines[lineIdx];
     const line = raw.replace(/;.*$/, '').replace(/\(.*?\)/g, '').trim().toUpperCase();
     if (!line) continue;
 
@@ -59,8 +73,12 @@ export function parseGcodeToSegments(gcodeText, sMax = 1000, travelSpeed = 8000)
     if (/\bG21\b/.test(line)) unitScale = 1.0;
     if (/\bG91\b/.test(line)) relative = true;
     if (/\bG90\b/.test(line)) relative = false;
-    if (/\bM3\b|\bM03\b|\bM4\b|\bM04\b/.test(line)) laserModeOn = true;
+    if (/\bM3\b|\bM03\b/.test(line)) { laserModeOn = true; laserCmd = 'M3'; }
+    if (/\bM4\b|\bM04\b/.test(line)) { laserModeOn = true; laserCmd = 'M4'; }
     if (/\bM5\b|\bM05\b/.test(line)) { laserModeOn = false; sVal = 0; }
+    if (/\bM7\b|\bM07\b/.test(line)) airCmd = 'M7';
+    if (/\bM8\b|\bM08\b/.test(line)) airCmd = 'M8';
+    if (/\bM9\b|\bM09\b/.test(line)) airCmd = null;
 
     if (/\bG0\b|\bG00\b/.test(line)) motionMode = 0;
     else if (/\bG1\b|\bG01\b/.test(line)) motionMode = 1;
@@ -117,11 +135,52 @@ export function parseGcodeToSegments(gcodeText, sMax = 1000, travelSpeed = 8000)
   };
 }
 
+/**
+ * Builds a complete, safe GRBL resume G-code starting from ANY segment index chosen in the simulator ("Start Here").
+ * Works cleanly for both G90 (Absolute/User Origin) and G91 (Current Position) jobs!
+ */
+export function buildResumeGcodeFromSegment(gcodeText, parsed, startSegIdx) {
+  const rawLines = String(gcodeText || '').split(/\r?\n/);
+  const segs = parsed?.segments || [];
+  if (!segs.length || !rawLines.length) return { gcode: '', lines: [], startSegIdx: 0 };
+
+  const idx = Math.max(0, Math.min(segs.length - 1, Math.floor(startSegIdx)));
+  if (idx <= 0) {
+    const clean = rawLines.filter(l => l.trim());
+    return { gcode: clean.join('\n'), lines: clean, startSegIdx: 0, startPos: { x: segs[0].x0, y: segs[0].y0 } };
+  }
+
+  const seg = segs[idx];
+  const fmt = (n) => (Math.abs(n) < 1e-4 ? '0' : n.toFixed(3).replace(/\.?0+$/, ''));
+  const pre = [
+    `; === BurnStitch Start Here (segment ${idx + 1}/${segs.length}, line ${seg.lineIdx + 1}) ===`,
+    'G21',
+    seg.relative ? 'G91' : 'G90',
+    'M5',
+    `G0 X${fmt(seg.x0)} Y${fmt(seg.y0)}`,
+  ];
+  if (seg.airCmd) pre.push(seg.airCmd);
+  pre.push(`${seg.laserCmd || 'M4'} S0`);
+  pre.push(`G1 F${Math.round(seg.feed || 1000)}`);
+
+  const tail = rawLines.slice(seg.lineIdx).filter(l => l.trim().length > 0);
+  const combined = [...pre, ...tail];
+  return {
+    gcode: combined.join('\n'),
+    lines: combined,
+    startSegIdx: idx,
+    startPos: { x: seg.x0, y: seg.y0 },
+    remainingCount: segs.length - idx,
+  };
+}
+
 export class PreviewSimulator {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.segments = [];
+    this.rawGcode = '';
+    this.parsed = null;
     this.bounds = { minX: 0, maxX: 400, minY: 0, maxY: 400, width: 400, height: 400 };
     this.bedWidth = 400;
     this.bedHeight = 400;
@@ -134,18 +193,113 @@ export class PreviewSimulator {
     this._raf = null;
     this._lastTs = 0;
     this.onProgressChange = null;
+
+    // Interactive Simulator Zoom & Pan (LightBurn-style!)
+    this.viewZoom = 1.0;
+    this.viewPanX = 0;
+    this.viewPanY = 0;
+    this._panning = false;
+    this._panStart = null;
+    this._bindInteraction();
+  }
+
+  _bindInteraction() {
+    if (!this.canvas || typeof window === 'undefined') return;
+    this.canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      if (e.ctrlKey) {
+        this.zoomAt(sx, sy, Math.exp(-e.deltaY * 0.008));
+        return;
+      }
+      const looksLikeTouchpad = e.deltaX !== 0 || (e.deltaMode === 0 && Math.abs(e.deltaY) < 48);
+      if (looksLikeTouchpad && !e.shiftKey) {
+        this.viewPanX -= e.deltaX;
+        this.viewPanY -= e.deltaY;
+        this.render();
+        return;
+      }
+      const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+      this.zoomAt(sx, sy, factor);
+    }, { passive: false });
+
+    this.canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 0 || e.button === 1 || e.button === 2) {
+        this._panning = true;
+        this._panStart = { x: e.clientX, y: e.clientY, px: this.viewPanX, py: this.viewPanY };
+        this.canvas.style.cursor = 'grabbing';
+      }
+    });
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('mousemove', (e) => {
+      if (!this._panning || !this._panStart) return;
+      this.viewPanX = this._panStart.px + (e.clientX - this._panStart.x);
+      this.viewPanY = this._panStart.py + (e.clientY - this._panStart.y);
+      this.render();
+    });
+    window.addEventListener('mouseup', () => {
+      if (!this._panning) return;
+      this._panning = false;
+      this._panStart = null;
+      this.canvas.style.cursor = 'grab';
+    });
+    this.canvas.style.cursor = 'grab';
+  }
+
+  zoomAt(sx, sy, factor) {
+    const w = this.viewW || this.canvas.clientWidth || 600;
+    const h = this.viewH || this.canvas.clientHeight || 400;
+    const oldZ = this.viewZoom;
+    const newZ = Math.max(0.5, Math.min(40, oldZ * factor));
+    const ratio = newZ / oldZ;
+    // Keep world point under (sx, sy) anchored cleanly while zooming
+    this.viewPanX = (sx - w / 2) * (1 - ratio) + this.viewPanX * ratio;
+    this.viewPanY = (sy - h / 2) * (1 - ratio) + this.viewPanY * ratio;
+    this.viewZoom = newZ;
+    this.render();
+  }
+
+  zoomBy(factor) {
+    const w = this.viewW || this.canvas.clientWidth || 600;
+    const h = this.viewH || this.canvas.clientHeight || 400;
+    this.zoomAt(w / 2, h / 2, factor);
+  }
+
+  resetView() {
+    this.viewZoom = 1.0;
+    this.viewPanX = 0;
+    this.viewPanY = 0;
+    this.render();
+  }
+
+  getCurrentSegmentIndex() {
+    if (!this.segments.length) return 0;
+    return Math.max(0, Math.min(this.segments.length - 1, Math.floor(this.segments.length * this.progress)));
+  }
+
+  getResumeGcode() {
+    if (this.simMode !== 'laser' || !this.rawGcode || !this.parsed) return null;
+    const idx = this.progress >= 0.999 ? 0 : this.getCurrentSegmentIndex();
+    return buildResumeGcodeFromSegment(this.rawGcode, this.parsed, idx);
   }
 
   load(gcodeText, { sMax = 1000, bedWidth = 400, bedHeight = 400 } = {}) {
     this.stop();
     this.simMode = 'laser';
     this.hoop = null;
+    this.rawGcode = gcodeText || '';
     const parsed = parseGcodeToSegments(gcodeText, sMax);
+    this.parsed = parsed;
     this.segments = parsed.segments;
     this.bounds = parsed.bounds;
     this.bedWidth = bedWidth;
     this.bedHeight = bedHeight;
     this.progress = 1.0;
+    this.viewZoom = 1.0;
+    this.viewPanX = 0;
+    this.viewPanY = 0;
     this.resize();
     this.render();
     return parsed;
@@ -233,13 +387,16 @@ export class PreviewSimulator {
     ctx.fillStyle = '#0d1117';
     ctx.fillRect(0, 0, w, h);
 
-    // Compute viewport fitting the toolpath bounds + margin
+    // Compute viewport fitting the toolpath bounds + interactive Zoom & Pan!
     const pad = 32;
     const bw = Math.max(10, this.bounds.width);
     const bh = Math.max(10, this.bounds.height);
-    const scale = Math.min((w - pad * 2) / bw, (h - pad * 2) / bh);
-    const ox = (w - bw * scale) / 2 - this.bounds.minX * scale;
-    const oy = (h + bh * scale) / 2 + this.bounds.minY * scale;
+    const baseScale = Math.min((w - pad * 2) / bw, (h - pad * 2) / bh);
+    const scale = baseScale * this.viewZoom;
+    const centerWx = this.bounds.minX + bw / 2;
+    const centerWy = this.bounds.minY + bh / 2;
+    const ox = w / 2 + this.viewPanX - centerWx * scale;
+    const oy = h / 2 + this.viewPanY + centerWy * scale;
 
     const toX = wx => ox + wx * scale;
     const toY = wy => oy - wy * scale;
@@ -309,6 +466,20 @@ export class PreviewSimulator {
       ctx.setLineDash([]);
     }
 
+    // 1b. Faint preview of remaining (not yet executed) burn moves so "Start Here" positioning is crystal clear!
+    if (maxSegIdx < this.segments.length) {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = maxSegIdx; i < this.segments.length; i++) {
+        const s = this.segments[i];
+        if (s.rapid) continue;
+        ctx.moveTo(toX(s.x0), toY(s.y0));
+        ctx.lineTo(toX(s.x1), toY(s.y1));
+      }
+      ctx.stroke();
+    }
+
     // 2. Burn moves OR Colored Embroidery Stitches
     ctx.lineWidth = this.simMode === 'embroidery'
       ? Math.max(1.3, Math.min(2.6, scale * 0.25))
@@ -336,9 +507,15 @@ export class PreviewSimulator {
       headBurning = !last.rapid;
     }
 
-    // Draw simulated laser head dot
+    // Draw simulated laser head dot + subtle crosshair & live zoom badge
     const hx = toX(headX), hy = toY(headY);
     ctx.save();
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(hx - 14, hy); ctx.lineTo(hx + 14, hy);
+    ctx.moveTo(hx, hy - 14); ctx.lineTo(hx, hy + 14);
+    ctx.stroke();
     ctx.beginPath();
     ctx.arc(hx, hy, headBurning ? 6 : 4, 0, Math.PI * 2);
     ctx.fillStyle = headBurning ? '#f97316' : '#ef4444';
@@ -349,6 +526,11 @@ export class PreviewSimulator {
       ctx.fillStyle = 'rgba(249, 115, 22, 0.25)';
       ctx.fill();
     }
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.fillRect(8, 8, 195, 20);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '11px monospace';
+    ctx.fillText(`Zoom ${Math.round(this.viewZoom * 100)}% · X${headX.toFixed(1)} Y${headY.toFixed(1)}`, 14, 22);
     ctx.restore();
   }
 }
