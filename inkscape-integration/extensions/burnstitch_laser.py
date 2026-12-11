@@ -18,17 +18,28 @@ import xml.etree.ElementTree as ET
 PORT = 8765
 BASE_URL = f"http://127.0.0.1:{PORT}"
 BURNSTITCH_DIR_CANDIDATES = [
-    r"G:\My Drive\Tipare croitorie\BurnStitch",
+    os.path.expandvars(r"%LOCALAPPDATA%\BurnStitch"),
     os.path.expandvars(r"%USERPROFILE%\BurnStitch"),
+    r"G:\My Drive\Tipare croitorie\BurnStitch",
 ]
 
 
 def find_burnstitch_dir():
+    # 1. Path saved by BurnStitch_Setup.exe / instaleaza_in_inkscape.ps1 right beside this script
+    cfg_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "burnstitch_path.txt")
+    if os.path.isfile(cfg_path):
+        try:
+            with open(cfg_path, "r", encoding="utf-8", errors="ignore") as f:
+                saved = f.read().strip().strip('"')
+            if saved and (os.path.isfile(os.path.join(saved, "server.js")) or os.path.isfile(os.path.join(saved, "server.py"))):
+                return saved
+        except Exception:
+            pass
     env_dir = os.environ.get("BURNSTITCH_DIR")
-    if env_dir and os.path.isfile(os.path.join(env_dir, "server.js")):
+    if env_dir and (os.path.isfile(os.path.join(env_dir, "server.js")) or os.path.isfile(os.path.join(env_dir, "server.py"))):
         return env_dir
     for d in BURNSTITCH_DIR_CANDIDATES:
-        if os.path.isfile(os.path.join(d, "server.js")):
+        if os.path.isfile(os.path.join(d, "server.js")) or os.path.isfile(os.path.join(d, "server.py")):
             return d
     return None
 
@@ -53,8 +64,11 @@ def start_local_server():
     creationflags = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
 
     node_exe = shutil.which("node")
-    if node_exe:
+    if node_exe and os.path.isfile(os.path.join(bdir, "server.js")):
         subprocess.Popen([node_exe, os.path.join(bdir, "server.js")], cwd=bdir, env=env, creationflags=creationflags)
+    elif os.path.isfile(os.path.join(bdir, "server.py")):
+        # Inkscape bundles its own Python 3 (sys.executable) — works on ANY PC even without Node.js!
+        subprocess.Popen([sys.executable, os.path.join(bdir, "server.py")], cwd=bdir, env=env, creationflags=creationflags)
     else:
         ps = shutil.which("powershell") or "powershell.exe"
         subprocess.Popen(

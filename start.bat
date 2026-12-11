@@ -12,8 +12,7 @@ if %errorlevel%==0 (
 where python >nul 2>&1
 if %errorlevel%==0 (
     echo Pornire BurnStitch cu Python...
-    start "" "http://localhost:8765"
-    python -m http.server 8765 --bind 127.0.0.1
+    python server.py
     goto :eof
 )
 

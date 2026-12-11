@@ -46,6 +46,8 @@ foreach ($T in $Targets) {
     foreach ($f in @("burnstitch_laser.inx", "burnstitch_laser.py", "burnstitch_elna.inx", "burnstitch_elna.py")) {
         Copy-Item (Join-Path $SrcDir "extensions\$f") (Join-Path $ExtDir $f) -Force
     }
+    $BurnStitchRoot = Split-Path -Parent $SrcDir
+    [System.IO.File]::WriteAllText((Join-Path $ExtDir "burnstitch_path.txt"), $BurnStitchRoot, [System.Text.Encoding]::UTF8)
     Write-Host "  [OK] Extensii BurnStitch (Laser Auto-Sync + Elna EmbroideryEditor) -> $ExtDir" -ForegroundColor Green
 
     # 4. Update Inkscape preferences.xml to activate keys/default.xml cleanly (with backup)
