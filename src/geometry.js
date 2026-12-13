@@ -665,6 +665,7 @@ export function convexHull(points) {
 /**
  * Normalizes raw world-space subpaths into a canonical 'path' object centered at its bbox center.
  */
+let _pathObjSeq = 1;
 export function createPathObjectFromWorldSubpaths(subpaths, props = {}) {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   const clean = [];
@@ -686,6 +687,7 @@ export function createPathObjectFromWorldSubpaths(subpaths, props = {}) {
   const h = Math.max(0.1, maxY - minY);
 
   return {
+    id: props.id || `path_${Date.now().toString(36)}_${_pathObjSeq++}`,
     type: 'path',
     name: props.name || 'Traseu Vector',
     layerId: props.layerId || 'C00',

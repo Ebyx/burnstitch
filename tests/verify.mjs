@@ -563,6 +563,9 @@ assert.deepEqual(namedRes.objects[0].groupIds, ['inkgrp_grp_inner', 'inkgrp_grp_
 assert.equal(namedRes.textSpecs[0].textAnchor, 'start');
 assert.equal(namedRes.textSpecs[1].textAnchor, 'middle');
 assert.ok(namedRes.textSpecs[0].fontSize < 3.0 && namedRes.textSpecs[0].fontSize > 2.0, `Unitless 3.2 font-size in mm viewBox must scale cleanly (~2.4mm), got ${namedRes.textSpecs[0].fontSize}`);
+// Every imported path object MUST have a non-empty unique id so selection, drag & ungroup work independently!
+assert.ok(inkRes.objects.every(o => typeof o.id === 'string' && o.id.length > 0), 'Every Inkscape-imported object must have a valid string id');
+assert.equal(new Set(inkRes.objects.map(o => o.id)).size, inkRes.objects.length, 'Every Inkscape-imported object must have a unique id');
 
 // Simulator "Start Here" resume G-code verification
 const resumeSample = buildResumeGcodeFromSegment(cam.gcode, parsed, Math.floor(parsed.segments.length / 2));

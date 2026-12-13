@@ -2140,7 +2140,16 @@ function updateLaserStatusUI() {
 
 // ---------- File Imports (SVG / DXF / Raster / Project) ----------
 async function materializeInkscapeImport(res) {
-  const toAdd = [...(res.objects || [])];
+  const toAdd = [];
+  const usedIds = new Set();
+  const ensureUniqueId = (o) => {
+    if (!o.id || usedIds.has(o.id)) o.id = genId(o.type || 'obj');
+    usedIds.add(o.id);
+    return o;
+  };
+  for (const o of res.objects || []) {
+    toAdd.push(ensureUniqueId(o));
+  }
   for (const ts of res.textSpecs || []) {
     const fs = ts.fontSize || 12;
     const built = buildRichVectorText(ts.text, {
