@@ -29,7 +29,7 @@ def find_burnstitch_dir():
     cfg_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "burnstitch_path.txt")
     if os.path.isfile(cfg_path):
         try:
-            with open(cfg_path, "r", encoding="utf-8", errors="ignore") as f:
+            with open(cfg_path, "r", encoding="utf-8-sig", errors="ignore") as f:
                 saved = f.read().strip().strip('"')
             if saved and (os.path.isfile(os.path.join(saved, "server.js")) or os.path.isfile(os.path.join(saved, "server.py"))):
                 return saved

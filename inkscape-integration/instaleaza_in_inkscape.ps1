@@ -13,8 +13,9 @@ $Classic = Join-Path $env:APPDATA "inkscape"
 if (Test-Path $Classic) { $Targets += $Classic }
 
 if ($Targets.Count -eq 0) {
-    Write-Host "Nu am gasit folderul de profil Inkscape. Deschide Inkscape o data si inchide-l, apoi ruleaza din nou!" -ForegroundColor Red
-    exit 1
+    Write-Host "Profilul Inkscape nu exista inca — creez automat $Classic ..." -ForegroundColor Yellow
+    New-Item -ItemType Directory -Force -Path $Classic | Out-Null
+    $Targets += $Classic
 }
 
 foreach ($T in $Targets) {
@@ -47,7 +48,8 @@ foreach ($T in $Targets) {
         Copy-Item (Join-Path $SrcDir "extensions\$f") (Join-Path $ExtDir $f) -Force
     }
     $BurnStitchRoot = Split-Path -Parent $SrcDir
-    [System.IO.File]::WriteAllText((Join-Path $ExtDir "burnstitch_path.txt"), $BurnStitchRoot, [System.Text.Encoding]::UTF8)
+    $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText((Join-Path $ExtDir "burnstitch_path.txt"), $BurnStitchRoot, $Utf8NoBom)
     Write-Host "  [OK] Extensii BurnStitch (Laser Auto-Sync + Elna EmbroideryEditor) -> $ExtDir" -ForegroundColor Green
 
     # 4. Update Inkscape preferences.xml to activate keys/default.xml cleanly (with backup)
