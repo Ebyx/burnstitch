@@ -227,7 +227,7 @@
                     <th data-i18n="th_power">Put.</th>
                     <th data-i18n="th_out">Out</th>
                     <th>👁</th>
-                    <th data-i18n-title="th_del" title="Sterge stratul si desenele de pe el">🗑</th>
+                    <th title="Selecteaza / Muta / Sterge strat">Acț.</th>
                   </tr>
                 </thead>
                 <tbody id="layers-tbody"></tbody>
@@ -240,8 +240,9 @@
                 <span class="le-swatch" id="le-swatch"></span>
                 <strong id="le-title">C00 Negru</strong>
                 <div class="le-order-btns">
-                  <button id="btn-layer-up" class="mini-btn" title="Move Layer Up">▲</button>
-                  <button id="btn-layer-down" class="mini-btn" title="Move Layer Down">▼</button>
+                  <button id="btn-layer-select-objs" class="mini-btn" title="Selecteaza toate desenele de pe acest strat">◎</button>
+                  <button id="btn-layer-up" class="mini-btn" title="Muta stratul mai sus (ordinea de taiere)">▲</button>
+                  <button id="btn-layer-down" class="mini-btn" title="Muta stratul mai jos (ordinea de taiere)">▼</button>
                   <button id="btn-layer-delete" class="mini-btn danger-mini" data-i18n-title="th_del" title="Sterge stratul si desenele de pe el">🗑</button>
                 </div>
               </div>
@@ -500,6 +501,7 @@
               <button id="btn-pause-job" class="btn warning" data-i18n="btn_pause" disabled>⏸ Pauza</button>
               <button id="btn-stop-job" class="btn danger" data-i18n="btn_stop" disabled>⏹ STOP</button>
             </div>
+            <button id="btn-stop-after-layer" class="btn full" style="padding:4px 8px;font-size:11px;" disabled title="Termina stratul curent in lucru si opreste laserul in siguranta inainte de stratul urmator">⏭ Stop dupa stratul curent</button>
 
             <div class="laser-actions secondary">
               <button id="btn-frame-box" class="btn" data-i18n="btn_frame_box">⛶ Frame (Patrat)</button>
@@ -510,6 +512,42 @@
               <label class="chk-row"><input type="checkbox" id="chk-frame-fire" checked /> <span>🔥 Raza Frame</span></label>
               <input type="range" id="inp-frame-power" min="1" max="5" step="0.5" value="2" />
               <strong id="lbl-frame-power">2.0%</strong>
+            </div>
+
+            <!-- Compact Home & Jog Controls directly inside Laser Tab -->
+            <div class="laser-jog-box">
+              <div class="jog-pad compact">
+                <button class="jog-btn" data-jog="-1,1" title="Sus-Stanga">↖</button>
+                <button class="jog-btn primary" data-jog="0,1" title="Y+">▲</button>
+                <button class="jog-btn" data-jog="1,1" title="Sus-Dreapta">↗</button>
+                <button class="jog-btn primary" data-jog="-1,0" title="X-">◀</button>
+                <button class="jog-btn home" id="btn-laser-home" title="Homing ($H)">🏠</button>
+                <button class="jog-btn primary" data-jog="1,0" title="X+">▶</button>
+                <button class="jog-btn" data-jog="-1,-1" title="Jos-Stanga">↙</button>
+                <button class="jog-btn primary" data-jog="0,-1" title="Y-">▼</button>
+                <button class="jog-btn" data-jog="1,-1" title="Jos-Dreapta">↘</button>
+              </div>
+              <div class="laser-jog-side">
+                <div class="laser-jog-inputs">
+                  <label><span>Pas</span>
+                    <select id="laser-jog-step" title="Pas deplasare (mm)">
+                      <option value="0.1">0.1mm</option>
+                      <option value="1">1mm</option>
+                      <option value="5">5mm</option>
+                      <option value="10" selected>10mm</option>
+                      <option value="50">50mm</option>
+                    </select>
+                  </label>
+                  <label><span>Vit.</span>
+                    <input type="number" id="laser-jog-speed" value="3000" min="100" max="20000" step="100" title="Viteza deplasare (mm/min)" />
+                  </label>
+                </div>
+                <button id="btn-laser-home-full" class="btn primary full" style="padding:4px 6px;font-size:11px;" title="Trimite capul laser in pozitia Home ($H)">🏠 Home ($H)</button>
+                <div class="laser-jog-quick">
+                  <button id="btn-laser-fire-quick" class="btn warning" style="padding:4px 5px;font-size:11px;" title="Aprinde/Opreste raza de focus (1-5%)">🔥 Fire</button>
+                  <button id="btn-laser-unlock" class="btn" style="padding:4px 5px;font-size:11px;" title="Deblocheaza alarma GRBL ($X)">🔓 $X</button>
+                </div>
+              </div>
             </div>
 
             <div class="ext-gcode-bar">
@@ -1016,6 +1054,19 @@
         <button class="btn primary" data-close="modal-shortcuts">Am inteles</button>
       </div>
     </div>
+  </div>
+
+  <!-- LAYER RIGHT-CLICK CONTEXT MENU -->
+  <div id="layer-ctx-menu" class="ctx-menu hidden">
+    <button data-lctx="select"><span>◎ Selecteaza toate desenele din strat</span></button>
+    <div class="ctx-sep"></div>
+    <button data-lctx="up"><span>▲ Muta stratul mai sus</span></button>
+    <button data-lctx="down"><span>▼ Muta stratul mai jos</span></button>
+    <div class="ctx-sep"></div>
+    <button data-lctx="toggle-show"><span>👁 Ascunde / Afiseaza stratul</span></button>
+    <button data-lctx="toggle-out"><span>⚡ Activeaza / Dezactiveaza Output</span></button>
+    <div class="ctx-sep"></div>
+    <button data-lctx="delete" class="danger-item"><span>🗑 Sterge stratul si desenele</span></button>
   </div>
 
   <!-- TOAST NOTIFICATION -->

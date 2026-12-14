@@ -291,9 +291,15 @@ class Store {
     return objs;
   }
 
+  isObjectVisible(obj) {
+    if (!obj) return false;
+    const layer = this.state.layers[obj.layerId];
+    return !!(layer && layer.show);
+  }
+
   getSelectedObjects() {
     const set = new Set(this.state.editor.selectedIds);
-    return this.state.objects.filter(o => set.has(o.id));
+    return this.state.objects.filter(o => set.has(o.id) && this.isObjectVisible(o));
   }
 
   getOutermostGroupId(obj) {
@@ -301,16 +307,21 @@ class Store {
   }
 
   expandGroupSelection(ids) {
-    const idSet = new Set(ids);
-    const groupSet = new Set();
+    const visibleById = new Map();
     for (const o of this.state.objects) {
-      if (idSet.has(o.id)) {
-        const gid = this.getOutermostGroupId(o);
-        if (gid) groupSet.add(gid);
-      }
+      if (this.isObjectVisible(o)) visibleById.set(o.id, o);
+    }
+    const idSet = new Set();
+    const groupSet = new Set();
+    for (const id of ids) {
+      const o = visibleById.get(id);
+      if (!o) continue; // NEVER select objects on hidden layers!
+      idSet.add(o.id);
+      const gid = this.getOutermostGroupId(o);
+      if (gid) groupSet.add(gid);
     }
     if (groupSet.size) {
-      for (const o of this.state.objects) {
+      for (const o of visibleById.values()) {
         const gid = this.getOutermostGroupId(o);
         if (gid && groupSet.has(gid)) idSet.add(o.id);
       }
@@ -319,8 +330,22 @@ class Store {
   }
 
   setSelection(ids, { expandGroups = true } = {}) {
-    this.state.editor.selectedIds = expandGroups ? this.expandGroupSelection(ids) : [...ids];
+    if (expandGroups) {
+      this.state.editor.selectedIds = this.expandGroupSelection(ids);
+    } else {
+      const visibleIds = new Set(this.state.objects.filter(o => this.isObjectVisible(o)).map(o => o.id));
+      this.state.editor.selectedIds = [...new Set(ids)].filter(id => visibleIds.has(id));
+    }
     this.notify('selection');
+  }
+
+  pruneHiddenSelection() {
+    const visibleIds = new Set(this.state.objects.filter(o => this.isObjectVisible(o)).map(o => o.id));
+    const before = this.state.editor.selectedIds.length;
+    this.state.editor.selectedIds = this.state.editor.selectedIds.filter(id => visibleIds.has(id));
+    if (this.state.editor.selectedIds.length !== before) {
+      this.notify('selection');
+    }
   }
 
   groupSelected() {

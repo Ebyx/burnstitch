@@ -224,6 +224,79 @@ class BurnStitchHandler(BaseHTTPRequestHandler):
             INK_STATE["filePath"] = ""
             return self._send_json(200, {"ok": True})
 
+        if path_only == "/api/save-in-source-dir":
+            try:
+                data = json.loads(raw.decode("utf-8", errors="replace") or "{}")
+                enc = "base64" if data.get("encoding") == "base64" else "utf8"
+                out_path = ""
+                tp = data.get("targetPath") or ""
+                if tp and os.path.isdir(os.path.dirname(tp)):
+                    out_path = tp
+                if not out_path:
+                    src_dir = os.path.dirname(INK_STATE["filePath"]) if INK_STATE["filePath"] else ""
+                    if not src_dir or not os.path.isdir(src_dir):
+                        return self._send_json(200, {"ok": False, "noSourceDir": True})
+                    raw_name = os.path.basename(str(data.get("fileName") or "proiect.lburn"))
+                    safe_name = re.sub(r'[<>:"/\\|?*]', "_", raw_name)
+                    out_path = os.path.join(src_dir, safe_name)
+                content = str(data.get("content") or "")
+                buf = base64.b64decode(content) if enc == "base64" else content.encode("utf-8")
+                with open(out_path, "wb") as f:
+                    f.write(buf)
+                return self._send_json(200, {
+                    "ok": True,
+                    "savedPath": out_path,
+                    "dirPath": os.path.dirname(out_path),
+                    "fileName": os.path.basename(out_path),
+                })
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": str(e)})
+
+        if path_only == "/api/save-as-dialog":
+            try:
+                data = json.loads(raw.decode("utf-8", errors="replace") or "{}")
+                init_dir = (
+                    os.path.dirname(INK_STATE["filePath"])
+                    if INK_STATE["filePath"] and os.path.isdir(os.path.dirname(INK_STATE["filePath"]))
+                    else os.path.join(os.path.expanduser("~"), "Documents")
+                )
+                sugg = re.sub(r'[<>:"/\\|?*]', "_", os.path.basename(str(data.get("suggestedName") or "proiect.lburn")))
+                flabel = re.sub(r"[|'\" ]+", " ", str(data.get("filterLabel") or "BurnStitch Project")).strip()
+                fext = re.sub(r"[^a-zA-Z0-9]", "", str(data.get("filterExt") or "lburn")) or "lburn"
+                enc = "base64" if data.get("encoding") == "base64" else "utf8"
+                ps_cmd = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; "
+                    "$d = New-Object System.Windows.Forms.SaveFileDialog; "
+                    "$d.InitialDirectory = $env:BS_INIT_DIR; $d.FileName = $env:BS_SUGG_NAME; "
+                    f'$d.Filter = "{flabel} (*.{fext})|*.{fext}|All files (*.*)|*.*"; '
+                    "$d.OverwritePrompt = $true; "
+                    "if ($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }; "
+                    "$f.Dispose()"
+                )
+                env = os.environ.copy()
+                env["BS_INIT_DIR"] = init_dir
+                env["BS_SUGG_NAME"] = sugg
+                proc = subprocess.run(
+                    ["powershell.exe", "-NoProfile", "-STA", "-Command", ps_cmd],
+                    env=env, capture_output=True, text=True, creationflags=0x08000000
+                )
+                chosen = (proc.stdout or "").strip()
+                if not chosen:
+                    return self._send_json(200, {"ok": False, "cancelled": True})
+                content = str(data.get("content") or "")
+                buf = base64.b64decode(content) if enc == "base64" else content.encode("utf-8")
+                with open(chosen, "wb") as f:
+                    f.write(buf)
+                return self._send_json(200, {
+                    "ok": True,
+                    "savedPath": chosen,
+                    "dirPath": os.path.dirname(chosen),
+                    "fileName": os.path.basename(chosen),
+                })
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": str(e)})
+
         if path_only == "/api/open-embroidery-editor":
             try:
                 data = json.loads(raw.decode("utf-8", errors="replace") or "{}")

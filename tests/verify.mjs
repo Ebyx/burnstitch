@@ -58,10 +58,11 @@ const hole = {
 };
 const hatch = generateFillHatch([sq, hole], { lineInterval: 1.0, scanAngle: 0, bidirectional: true, overscan: 2 });
 assert.ok(hatch.length > 20, `Expected >20 hatch segments, got ${hatch.length}`);
-// Check that scanline around y=10 splits into 2 segments (left & right of the hole)
+// Check that scanline around y=10 splits into 2 segments swept in ONE continuous horizontal pass (overscan ONLY at outer row start & end!)
 const midSegs = hatch.filter(s => Math.abs(s.a.y - 10.5) < 0.6);
 assert.equal(midSegs.length, 2, 'Scanline passing through inner hole must split into 2 segments');
-assert.ok(midSegs[0].leadIn && midSegs[0].leadOut, 'Overscan leadIn/leadOut should be present');
+assert.ok(midSegs[0].leadIn && !midSegs[0].leadOut, 'Row start segment must have leadIn only (no mid-row overscan)');
+assert.ok(midSegs[1].continuous && !midSegs[1].leadIn && midSegs[1].leadOut, 'Row continuation segment must glide continuously across gap with leadOut at row end');
 
 console.log('4. Verificare optimizare ordine taiere (Cut Inner First)...');
 const ordered = optimizePathOrder([sq, hole], { cutInnerFirst: true, optimizeTravel: true });
@@ -494,6 +495,24 @@ assert.equal(store.state.objects.length, 1);
 assert.equal(store.toggleLockSelected(), false);
 assert.equal(store.deleteSelected(), 1, 'Unlocked object should delete cleanly');
 
+// Hidden layer objects MUST NEVER be selectable (via Ctrl+A / setSelection / group expansion / hiding active selection)
+store.state = createInitialState();
+store.addObjects([
+  { id: 'vis1', type: 'rect', layerId: 'C02', cx: 40, cy: 40, w: 20, h: 20, rotation: 0, groupIds: ['grp_cross'] },
+  { id: 'hid1', type: 'rect', layerId: 'C03', cx: 80, cy: 40, w: 20, h: 20, rotation: 0, groupIds: ['grp_cross'] },
+], false, false);
+store.state.layers.C03.show = false;
+store.setSelection(['vis1', 'hid1']);
+assert.deepEqual(store.state.editor.selectedIds, ['vis1'], 'setSelection must NEVER select objects on hidden layers');
+store.setSelection(['hid1'], { expandGroups: false });
+assert.equal(store.state.editor.selectedIds.length, 0, 'Hidden layer object must stay unselected even with expandGroups:false');
+store.state.layers.C03.show = true;
+store.setSelection(['vis1', 'hid1']);
+assert.equal(store.state.editor.selectedIds.length, 2);
+store.state.layers.C03.show = false;
+store.pruneHiddenSelection();
+assert.deepEqual(store.state.editor.selectedIds, ['vis1'], 'Hiding a layer must immediately prune its objects from selection');
+
 console.log('22. Verificare Integrare Inkscape (Layere Taiere/Gravare, Grupuri, Text) & Simulator Start Here...');
 const sampleInkSvg = `<?xml version="1.0"?>
 <svg width="600mm" height="600mm" viewBox="0 0 600 600"
@@ -572,6 +591,55 @@ const resumeSample = buildResumeGcodeFromSegment(cam.gcode, parsed, Math.floor(p
 assert.ok(resumeSample.lines.length > 5 && resumeSample.lines.length < cam.lines.length, 'Resume G-code must slice cleanly from midpoint');
 assert.ok(resumeSample.lines.some(l => l.startsWith('G0 X')), 'Resume G-code must rapid to exact start point');
 assert.ok(resumeSample.lines.some(l => l.startsWith('G1 F')), 'Resume G-code must restore active feed rate');
+
+// GRBL "Stop After Current Layer" boundary test (stops cleanly right before Layer 2 starts!)
+const { GrblController } = await import('../src/grbl.js');
+const sentCmds = [];
+let stoppedLayerResult = null;
+const mockGrbl = new GrblController({
+  onLog: () => {},
+  onProgress: (p) => { if (p.stoppedAfterLayer) stoppedLayerResult = p.stoppedAfterLayer; },
+});
+mockGrbl.connected = true;
+mockGrbl.sendRaw = async (str) => { sentCmds.push(str); };
+await mockGrbl.streamGcode([
+  'G21',
+  '; === Layer C01: Gauri (LINE) F1200 S500 x1 ===',
+  'G0 X10 Y10',
+  'G1 X20 Y10 S500 F1200',
+  '; === Layer C02: Contur (LINE) F600 S900 x1 ===',
+  'G0 X0 Y0',
+  'G1 X50 Y0 S900 F600',
+]);
+// Arm stopAfterLayer while Layer 1 is in progress (simulate by checking boundary map & firing ok)
+assert.equal(mockGrbl._layerBoundaries.size, 2, 'GRBL streamer must detect both layer boundaries');
+const mockGrbl2 = new GrblController({
+  onLog: () => {},
+  onProgress: (p) => { if (p.stoppedAfterLayer) stoppedLayerResult = p.stoppedAfterLayer; },
+});
+const sent2 = [];
+mockGrbl2.connected = true;
+mockGrbl2.sendRaw = async (str) => { sent2.push(str); };
+mockGrbl2.queue = ['G0 X10 Y10', 'G1 X20 Y10', 'G0 X99 Y99'];
+mockGrbl2.queueIdx = 0;
+mockGrbl2.inFlightLengths = [];
+mockGrbl2.inFlightBytes = 0;
+mockGrbl2.streaming = true;
+mockGrbl2.paused = false;
+mockGrbl2.abortRequested = false;
+mockGrbl2._layerBoundaries = new Map([[0, 'C01: Gauri'], [2, 'C02: Contur']]);
+mockGrbl2.currentLayerName = '';
+mockGrbl2.stopAfterLayer = true;
+await mockGrbl2._pumpStream();
+// Layer 1 (2 lines) sent, Layer 2 ('G0 X99 Y99') NOT sent!
+assert.ok(!sent2.some(s => s.includes('X99')), 'Stop-after-layer must NOT send commands from next layer');
+// Acknowledge both Layer 1 commands -> triggers safe M5/M9/G90 shutdown!
+mockGrbl2._handleLine('ok');
+mockGrbl2._handleLine('ok');
+await new Promise(r => setTimeout(r, 10));
+assert.equal(mockGrbl2.streaming, false, 'Streamer must finish cleanly after Layer 1 completes');
+assert.equal(stoppedLayerResult, 'C01: Gauri', 'Progress callback must report finished layer name');
+assert.ok(sent2.some(s => s.includes('M5') && s.includes('M9')), 'Clean shutdown must turn laser & air assist OFF');
 
 console.log('23. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');

@@ -155,6 +155,116 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // Save project (.lburn) / G-code (.nc) / embroidery (.jef/.dst) directly in the Inkscape source folder!
+  if (req.method === 'POST' && urlPath === '/api/save-in-source-dir') {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      try {
+        const data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        const encoding = data.encoding === 'base64' ? 'base64' : 'utf8';
+        let outPath = '';
+        if (data.targetPath && typeof data.targetPath === 'string') {
+          const parentDir = path.dirname(data.targetPath);
+          if (fs.existsSync(parentDir)) outPath = data.targetPath;
+        }
+        if (!outPath) {
+          const sourceDir = ink.filePath ? path.dirname(ink.filePath) : '';
+          if (!sourceDir || !fs.existsSync(sourceDir)) {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, noSourceDir: true }));
+            return;
+          }
+          const rawName = path.basename(String(data.fileName || 'proiect.lburn')).replace(/[<>:"/\\|?*]/g, '_');
+          outPath = path.join(sourceDir, rawName);
+        }
+        const buf = Buffer.from(String(data.content || ''), encoding);
+        fs.writeFileSync(outPath, buf);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({
+          ok: true,
+          savedPath: outPath,
+          dirPath: path.dirname(outPath),
+          fileName: path.basename(outPath),
+        }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
+  // Native Windows Save-As dialog pre-opened directly inside the Inkscape source folder!
+  if (req.method === 'POST' && urlPath === '/api/save-as-dialog') {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      try {
+        const data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        const initialDir = (ink.filePath && fs.existsSync(path.dirname(ink.filePath)))
+          ? path.dirname(ink.filePath)
+          : path.join(os.homedir(), 'Documents');
+        const suggestedName = path.basename(String(data.suggestedName || 'proiect.lburn')).replace(/[<>:"/\\|?*]/g, '_');
+        const filterLabel = String(data.filterLabel || 'BurnStitch Project').replace(/[|'"]/g, '');
+        const filterExt = String(data.filterExt || 'lburn').replace(/[^a-z0-9]/gi, '') || 'lburn';
+        const encoding = data.encoding === 'base64' ? 'base64' : 'utf8';
+
+        if (process.platform !== 'win32') {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, unsupported: true }));
+          return;
+        }
+
+        const psScript = [
+          'Add-Type -AssemblyName System.Windows.Forms',
+          '$f = New-Object System.Windows.Forms.Form',
+          '$f.TopMost = $true',
+          '$d = New-Object System.Windows.Forms.SaveFileDialog',
+          `$d.InitialDirectory = $env:BS_INIT_DIR`,
+          `$d.FileName = $env:BS_SUGG_NAME`,
+          `$d.Filter = "${filterLabel} (*.${filterExt})|*.${filterExt}|All files (*.*)|*.*"`,
+          '$d.OverwritePrompt = $true',
+          'if ($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }',
+          '$f.Dispose()',
+        ].join('; ');
+
+        const child = spawn('powershell.exe', ['-NoProfile', '-STA', '-Command', psScript], {
+          env: { ...process.env, BS_INIT_DIR: initialDir, BS_SUGG_NAME: suggestedName },
+          windowsHide: true,
+        });
+        let out = '';
+        child.stdout.on('data', d => { out += d.toString('utf8'); });
+        child.on('close', () => {
+          const chosen = out.trim();
+          if (!chosen) {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, cancelled: true }));
+            return;
+          }
+          try {
+            const buf = Buffer.from(String(data.content || ''), encoding);
+            fs.writeFileSync(chosen, buf);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({
+              ok: true,
+              savedPath: chosen,
+              dirPath: path.dirname(chosen),
+              fileName: path.basename(chosen),
+            }));
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.message }));
+          }
+        });
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
   // Local capability probe
   if (req.method === 'GET' && urlPath === '/api/local-capabilities') {
     const exe = findEmbroideryEditorExe();

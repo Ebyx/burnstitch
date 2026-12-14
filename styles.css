@@ -409,6 +409,34 @@ input[type="number"] {
 .quick-move-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .quick-move-btns button:last-child { grid-column: span 2; }
 
+/* Compact Home & Jog Controls embedded in Laser Tab */
+.laser-jog-box {
+  display: flex; gap: 7px; align-items: stretch;
+  background: var(--bg-2); border: 1px solid var(--border); border-radius: 5px; padding: 6px;
+}
+.jog-pad.compact { grid-template-columns: repeat(3, 30px); gap: 3px; }
+.jog-pad.compact .jog-btn { height: 28px; font-size: 11px; padding: 0; }
+.laser-jog-side { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; justify-content: space-between; }
+.laser-jog-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.laser-jog-inputs label { display: flex; flex-direction: column; gap: 1px; font-size: 9.5px; color: var(--text-dim); min-width: 0; }
+.laser-jog-inputs select, .laser-jog-inputs input {
+  width: 100%; height: 22px; background: var(--bg-0); color: var(--text);
+  border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; font-size: 10.5px; font-family: var(--font-mono);
+}
+.laser-jog-quick { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+
+/* Compact action buttons inside Layers table rows */
+.layer-row-actions { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.layer-mini-act {
+  width: 18px; height: 18px; padding: 0; border-radius: 3px;
+  background: transparent; color: var(--text-dim); border: 1px solid transparent;
+  cursor: pointer; font-size: 10px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.layer-mini-act:hover { background: var(--bg-3); border-color: var(--border-light); color: var(--text); }
+.layer-mini-act.sel-act:hover { color: var(--accent); border-color: var(--accent); }
+.layer-mini-act.del-act:hover { color: #fca5a5; border-color: var(--red); background: rgba(239, 68, 68, 0.2); }
+
 /* CONSOLE */
 .console-quick { display: flex; gap: 4px; flex-wrap: wrap; }
 .console-log {

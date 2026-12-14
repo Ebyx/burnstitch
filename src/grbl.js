@@ -350,9 +350,17 @@ export class GrblController {
     if (!this.connected) throw new Error('Laserul nu este conectat prin USB.');
     if (this.streaming) throw new Error('O lucrare ruleaza deja.');
 
-    const cleanLines = lines
-      .map(l => l.replace(/;.*$/, '').replace(/\(.*?\)/g, '').trim())
-      .filter(Boolean);
+    const cleanLines = [];
+    const layerBoundaries = new Map(); // queueIdx -> layer label
+    for (const raw of lines) {
+      const str = String(raw || '');
+      const lm = str.match(/^\s*;\s*===\s*Layer\s+(.+?)\s*===/i) || str.match(/^\s*;\s*Layer\s+([^;\r\n]+)/i);
+      if (lm) {
+        layerBoundaries.set(cleanLines.length, lm[1].trim());
+      }
+      const cmd = str.replace(/;.*$/, '').replace(/\(.*?\)/g, '').trim();
+      if (cmd) cleanLines.push(cmd);
+    }
 
     if (!cleanLines.length) return;
 
@@ -363,16 +371,60 @@ export class GrblController {
     this.streaming = true;
     this.paused = false;
     this.abortRequested = false;
+    this.stopAfterLayer = false;
+    this._layerBoundaries = layerBoundaries;
+    this.currentLayerName = '';
+    this._stoppingAtLayerBoundary = false;
 
     this.onLog('sys', `Start transmisie G-code (${cleanLines.length} linii)...`);
-    this.onProgress({ streaming: true, paused: false, sent: 0, total: cleanLines.length, percent: 0 });
+    this.onProgress({
+      streaming: true,
+      paused: false,
+      stopAfterLayer: false,
+      currentLayerName: '',
+      sent: 0,
+      total: cleanLines.length,
+      percent: 0,
+    });
     this._pumpStream();
+  }
+
+  setStopAfterLayer(enabled) {
+    if (!this.streaming) return false;
+    this.stopAfterLayer = !!enabled;
+    this.onLog(
+      'sys',
+      this.stopAfterLayer
+        ? `Oprire programata dupa terminarea stratului curent${this.currentLayerName ? ` (${this.currentLayerName})` : ''}.`
+        : 'Oprirea dupa stratul curent a fost anulata — lucrarea continua normal.'
+    );
+    const completed = Math.max(0, this.queueIdx - this.inFlightLengths.length);
+    this.onProgress({
+      streaming: this.streaming,
+      paused: this.paused,
+      stopAfterLayer: this.stopAfterLayer,
+      currentLayerName: this.currentLayerName,
+      sent: completed,
+      total: this.queue.length,
+      percent: Math.min(100, Math.round((completed / Math.max(1, this.queue.length)) * 100)),
+    });
+    return this.stopAfterLayer;
   }
 
   async _pumpStream() {
     if (!this.streaming || this.paused || this.abortRequested || !this.connected) return;
 
     while (this.queueIdx < this.queue.length) {
+      if (this._layerBoundaries?.has(this.queueIdx)) {
+        const nextLayer = this._layerBoundaries.get(this.queueIdx);
+        if (this.currentLayerName && this.stopAfterLayer) {
+          // Stop cleanly right before the next layer starts (let in-flight moves of current layer drain first!)
+          this._stoppingAtLayerBoundary = true;
+          break;
+        }
+        this.currentLayerName = nextLayer;
+      }
+
       const nextCmd = this.queue[this.queueIdx];
       const byteLen = nextCmd.length + 1; // + \n
       if (this.inFlightBytes + byteLen > RX_BUFFER_SIZE) {
@@ -393,9 +445,37 @@ export class GrblController {
 
     const completed = this.queueIdx - this.inFlightLengths.length;
     const percent = Math.min(100, Math.round((completed / Math.max(1, this.queue.length)) * 100));
+
+    if (this._stoppingAtLayerBoundary && this.inFlightLengths.length === 0) {
+      const finishedLayer = this.currentLayerName || 'Strat curent';
+      this.streaming = false;
+      this.paused = false;
+      this.stopAfterLayer = false;
+      this._stoppingAtLayerBoundary = false;
+      this.queue = [];
+      this.queueIdx = 0;
+      if (this.connected) {
+        await this.sendRaw('M5\nM9\nG90\n');
+      }
+      this.onLog('sys', `Oprit in siguranta dupa terminarea stratului: ${finishedLayer} (Laser OFF, Air OFF).`);
+      this.onProgress({
+        streaming: false,
+        paused: false,
+        stopAfterLayer: false,
+        currentLayerName: finishedLayer,
+        stoppedAfterLayer: finishedLayer,
+        sent: completed,
+        total: Math.max(1, completed),
+        percent,
+      });
+      return;
+    }
+
     this.onProgress({
       streaming: true,
       paused: this.paused,
+      stopAfterLayer: this.stopAfterLayer,
+      currentLayerName: this.currentLayerName,
       sent: completed,
       total: this.queue.length,
       percent,
@@ -403,8 +483,17 @@ export class GrblController {
 
     if (this.queueIdx >= this.queue.length && this.inFlightLengths.length === 0) {
       this.streaming = false;
+      this.stopAfterLayer = false;
       this.onLog('sys', 'Lucrare finalizata cu succes!');
-      this.onProgress({ streaming: false, paused: false, sent: this.queue.length, total: this.queue.length, percent: 100 });
+      this.onProgress({
+        streaming: false,
+        paused: false,
+        stopAfterLayer: false,
+        currentLayerName: this.currentLayerName,
+        sent: this.queue.length,
+        total: this.queue.length,
+        percent: 100,
+      });
     }
   }
 
@@ -416,6 +505,8 @@ export class GrblController {
     this.onProgress({
       streaming: this.streaming,
       paused: true,
+      stopAfterLayer: this.stopAfterLayer,
+      currentLayerName: this.currentLayerName,
       sent: Math.max(0, this.queueIdx - this.inFlightLengths.length),
       total: this.queue.length,
       percent: Math.round(((this.queueIdx - this.inFlightLengths.length) / Math.max(1, this.queue.length)) * 100),
@@ -434,6 +525,9 @@ export class GrblController {
     this.abortRequested = true;
     this.streaming = false;
     this.paused = false;
+    this.stopAfterLayer = false;
+    this._stoppingAtLayerBoundary = false;
+    this.currentLayerName = '';
     this.queue = [];
     this.queueIdx = 0;
     this.inFlightLengths = [];
@@ -444,7 +538,7 @@ export class GrblController {
       await this.sendRealtime(0x18);    // Ctrl-X Soft Reset (turns laser off & clears planner)
       this.onLog('sys', 'OPRIT DE URGENTA (Soft Reset Ctrl+X + Laser OFF).');
     }
-    this.onProgress({ streaming: false, paused: false, sent: 0, total: 0, percent: 0 });
+    this.onProgress({ streaming: false, paused: false, stopAfterLayer: false, currentLayerName: '', sent: 0, total: 0, percent: 0 });
   }
 
   async jog(dx, dy, feed = 2000) {

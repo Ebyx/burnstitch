@@ -302,7 +302,10 @@ export function generateGcode(state, { onlySelected = false, alignTransform = nu
           for (const seg of segments) {
             const pA = mapPt(seg.a.x, seg.a.y);
             const pB = mapPt(seg.b.x, seg.b.y);
-            if (seg.leadIn) {
+            if (seg.continuous) {
+              // Stay in smooth constant-speed horizontal sweep (G1 S0) across gaps between letters!
+              emitMove(pA.x, pA.y, true, feed, 0);
+            } else if (seg.leadIn) {
               const pIn = mapPt(seg.leadIn.x, seg.leadIn.y);
               emitMove(pIn.x, pIn.y, false, feed, 0);
               emitMove(pA.x, pA.y, true, feed, 0);
@@ -315,9 +318,11 @@ export function generateGcode(state, { onlySelected = false, alignTransform = nu
               emitMove(pOut.x, pOut.y, true, feed, 0);
             }
           }
-          // Engrave open strokes (e.g. single-line text) even if placed on a Fill-only layer
+          // Engrave genuinely open strokes (e.g. single-line vector text) even if placed on a Fill-only layer
           if (!doLine) {
-            const openPolys = worldPolys.filter(sp => !sp.closed && sp.points.length >= 2);
+            const openPolys = worldPolys.filter(sp =>
+              sp.points.length >= 2 && !sp.closed && !(sp.points.length >= 3 && dist(sp.points[0], sp.points[sp.points.length - 1]) <= 0.05)
+            );
             for (const sp of openPolys) {
               const p0 = mapPt(sp.points[0].x, sp.points[0].y);
               emitMove(p0.x, p0.y, false, feed, 0);

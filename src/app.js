@@ -100,10 +100,15 @@ const grbl = new GrblController({
   onProgress: (p) => {
     store.state.laser.streaming = p.streaming;
     store.state.laser.paused = p.paused;
+    store.state.laser.stopAfterLayer = !!p.stopAfterLayer;
+    store.state.laser.currentLayerName = p.currentLayerName || '';
     store.state.laser.progress = p.percent;
     store.state.laser.sentLines = p.sent;
     store.state.laser.totalLines = p.total;
     updateLaserStatusUI();
+    if (p.stoppedAfterLayer) {
+      showToast(`⏹ Oprit in siguranta dupa terminarea stratului: ${p.stoppedAfterLayer}`, 5000);
+    }
   },
   onSettings: (settings) => {
     store.state.laser.grblSettings = settings;
@@ -530,7 +535,73 @@ function renderLayersPanel() {
   $('layer-editor').style.opacity = '1';
   $('layer-editor').style.pointerEvents = 'auto';
 
-  for (const layer of used) {
+  let layerCtxTargetId = null;
+  const closeLayerCtxMenu = () => $('layer-ctx-menu')?.classList.add('hidden');
+
+  const moveLayerOrder = (layerId, dir) => {
+    const used = store.getUsedLayers();
+    used.forEach((l, i) => { l.order = i; });
+    const idx = used.findIndex(l => l.id === layerId);
+    const swapIdx = idx + dir;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= used.length) return;
+    const tmp = used[idx].order;
+    used[idx].order = used[swapIdx].order;
+    used[swapIdx].order = tmp;
+    store.state.editor.activeLayerId = layerId;
+    store.notify('layers');
+    cad.render();
+  };
+
+  const selectAllObjectsInLayer = (layerId) => {
+    const layer = store.state.layers[layerId];
+    if (!layer) return;
+    if (!layer.show) {
+      showToast(getLang() === 'en'
+        ? `Layer ${layerId} is hidden — unhide it (👁) first to select its objects.`
+        : `Stratul ${layerId} este ascuns — afiseaza-l (👁) mai intai ca sa poti selecta desenele de pe el.`);
+      return;
+    }
+    store.state.editor.activeLayerId = layerId;
+    const ids = store.state.objects.filter(o => o.layerId === layerId).map(o => o.id);
+    store.setSelection(ids, { expandGroups: true });
+    cad.render();
+    showToast(getLang() === 'en'
+      ? `Selected ${store.state.editor.selectedIds.length} object(s) on layer ${layerId}.`
+      : `Selectat ${store.state.editor.selectedIds.length} desen(e) din stratul ${layerId}.`);
+  };
+
+  const openLayerCtxMenu = (layerId, clientX, clientY) => {
+    const menu = $('layer-ctx-menu');
+    const layer = store.state.layers[layerId];
+    if (!menu || !layer) return;
+    layerCtxTargetId = layerId;
+    store.state.editor.activeLayerId = layerId;
+    const used = store.getUsedLayers();
+    const idx = used.findIndex(l => l.id === layerId);
+
+    const btnSel = menu.querySelector('[data-lctx="select"]');
+    const btnUp = menu.querySelector('[data-lctx="up"]');
+    const btnDown = menu.querySelector('[data-lctx="down"]');
+    const btnShow = menu.querySelector('[data-lctx="toggle-show"]');
+    const btnOut = menu.querySelector('[data-lctx="toggle-out"]');
+    if (btnSel) btnSel.disabled = !layer.show;
+    if (btnUp) btnUp.disabled = idx <= 0;
+    if (btnDown) btnDown.disabled = idx < 0 || idx >= used.length - 1;
+    if (btnShow) btnShow.innerHTML = `<span>👁 ${layer.show ? 'Ascunde stratul' : 'Afiseaza stratul'}</span>`;
+    if (btnOut) {
+      btnOut.disabled = !!layer.isTool;
+      btnOut.innerHTML = `<span>⚡ ${layer.output ? 'Dezactiveaza Output' : 'Activeaza Output'}</span>`;
+    }
+
+    menu.classList.remove('hidden');
+    const mw = menu.offsetWidth || 220;
+    const mh = menu.offsetHeight || 220;
+    menu.style.left = `${Math.min(window.innerWidth - mw - 8, Math.max(8, clientX))}px`;
+    menu.style.top = `${Math.min(window.innerHeight - mh - 8, Math.max(8, clientY))}px`;
+  };
+
+  for (let rowIdx = 0; rowIdx < used.length; rowIdx++) {
+    const layer = used[rowIdx];
     const tr = document.createElement('tr');
     if (layer.id === activeId) tr.classList.add('selected');
 
@@ -555,13 +626,20 @@ function renderLayersPanel() {
     const col3 = layer.isTool ? '—' : (isEmb ? `${emb.stitchLength}mm` : layer.speed);
     const col4 = layer.isTool ? '—' : (isEmb ? `${emb.density}` : `${layer.maxPower}%`);
     tr.innerHTML = `
-      <td><span class="swatch-dot" style="background:${layer.color}"></span>${layer.id}</td>
+      <td title="${getLayerDisplayName(layer)} (Click dreapta pentru optiuni)"><span class="swatch-dot" style="background:${layer.color}"></span>${layer.id}</td>
       <td>${modeLabel}</td>
       <td>${col3}</td>
       <td>${col4}</td>
       <td><input type="checkbox" class="chk-out" ${layer.output ? 'checked' : ''} ${layer.isTool ? 'disabled' : ''}></td>
       <td><input type="checkbox" class="chk-show" ${layer.show ? 'checked' : ''}></td>
-      <td><button class="layer-del-btn" title="${t('th_del')}">🗑</button></td>
+      <td>
+        <span class="layer-row-actions">
+          <button type="button" class="layer-mini-act up-act" title="Muta stratul mai sus" ${rowIdx === 0 ? 'disabled' : ''}>▲</button>
+          <button type="button" class="layer-mini-act down-act" title="Muta stratul mai jos" ${rowIdx === used.length - 1 ? 'disabled' : ''}>▼</button>
+          <button type="button" class="layer-mini-act sel-act" title="Selecteaza toate desenele din stratul ${layer.id}">◎</button>
+          <button type="button" class="layer-mini-act del-act" title="${t('th_del')}">🗑</button>
+        </span>
+      </td>
     `;
 
     tr.addEventListener('click', (e) => {
@@ -570,21 +648,44 @@ function renderLayersPanel() {
       store.notify('layers');
     });
 
+    tr.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openLayerCtxMenu(layer.id, e.clientX, e.clientY);
+    });
+
     tr.querySelector('.chk-out').addEventListener('change', (e) => {
       layer.output = e.target.checked;
       store.notify('layers');
     });
     tr.querySelector('.chk-show').addEventListener('change', (e) => {
       layer.show = e.target.checked;
+      if (!layer.show) store.pruneHiddenSelection();
+      store.notify('layers');
       cad.render();
     });
-    tr.querySelector('.layer-del-btn').addEventListener('click', (e) => {
+    tr.querySelector('.up-act').addEventListener('click', (e) => {
+      e.stopPropagation();
+      moveLayerOrder(layer.id, -1);
+    });
+    tr.querySelector('.down-act').addEventListener('click', (e) => {
+      e.stopPropagation();
+      moveLayerOrder(layer.id, 1);
+    });
+    tr.querySelector('.sel-act').addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectAllObjectsInLayer(layer.id);
+    });
+    tr.querySelector('.del-act').addEventListener('click', (e) => {
       e.stopPropagation();
       handleDeleteLayer(layer.id);
     });
 
     tbody.appendChild(tr);
   }
+
+  // Expose layer helpers for editor header & right-click menu bindings
+  window._bsLayerActions = { moveLayerOrder, selectAllObjectsInLayer, closeLayerCtxMenu, getCtxId: () => layerCtxTargetId };
 
   const cur = store.state.layers[activeId] || used[0];
   $('le-swatch').style.background = cur.color;
@@ -756,19 +857,46 @@ function bindLayerEditor() {
   bindVal('le-invert', 'invert', false, true);
 
   const moveOrder = (dir) => {
-    const used = store.getUsedLayers();
-    const idx = used.findIndex(l => l.id === store.state.editor.activeLayerId);
-    const swapIdx = idx + dir;
-    if (idx < 0 || swapIdx < 0 || swapIdx >= used.length) return;
-    const tmp = used[idx].order;
-    used[idx].order = used[swapIdx].order;
-    used[swapIdx].order = tmp;
-    renderLayersPanel();
+    window._bsLayerActions?.moveLayerOrder(store.state.editor.activeLayerId, dir);
   };
+  $('btn-layer-select-objs')?.addEventListener('click', () => {
+    window._bsLayerActions?.selectAllObjectsInLayer(store.state.editor.activeLayerId);
+  });
   $('btn-layer-up').addEventListener('click', () => moveOrder(-1));
   $('btn-layer-down').addEventListener('click', () => moveOrder(1));
   $('btn-layer-delete').addEventListener('click', () => {
     handleDeleteLayer(store.state.editor.activeLayerId);
+  });
+
+  // Layer right-click dropdown menu actions
+  const layerCtxMenu = $('layer-ctx-menu');
+  layerCtxMenu?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-lctx]');
+    if (!btn || btn.disabled) return;
+    const act = btn.dataset.lctx;
+    const lid = window._bsLayerActions?.getCtxId() || store.state.editor.activeLayerId;
+    layerCtxMenu.classList.add('hidden');
+    if (!lid) return;
+    const layer = store.state.layers[lid];
+    if (act === 'select') window._bsLayerActions?.selectAllObjectsInLayer(lid);
+    else if (act === 'up') window._bsLayerActions?.moveLayerOrder(lid, -1);
+    else if (act === 'down') window._bsLayerActions?.moveLayerOrder(lid, 1);
+    else if (act === 'toggle-show' && layer) {
+      layer.show = !layer.show;
+      if (!layer.show) store.pruneHiddenSelection();
+      store.notify('layers');
+      cad.render();
+    } else if (act === 'toggle-out' && layer && !layer.isTool) {
+      layer.output = !layer.output;
+      store.notify('layers');
+    } else if (act === 'delete') {
+      handleDeleteLayer(lid);
+    }
+  });
+  window.addEventListener('mousedown', (e) => {
+    if (layerCtxMenu && !layerCtxMenu.classList.contains('hidden') && !layerCtxMenu.contains(e.target)) {
+      layerCtxMenu.classList.add('hidden');
+    }
   });
 
   // Embroidery Controls (Per-Object when selected, else Layer Default!)
@@ -1133,22 +1261,40 @@ async function openInEmbroideryEditor() {
   );
 }
 
-function exportEmbroideryFile(format = 'jef') {
+async function exportEmbroideryFile(format = 'jef') {
   const plan = generateEmbroideryPlan(store.state);
   if (!plan.stitches.length) {
     showToast(getLang() === 'en' ? 'No active vector shapes to export for embroidery.' : 'Nu exista forme vectoriale active pentru broderie.');
     return;
   }
   const baseName = (store.state.projectName || 'broderie').replace(/[^a-z0-9_-]/gi, '_');
-  if (format === 'dst') {
-    const bytes = encodeDST(plan, baseName);
-    downloadBinaryFile(bytes, `${baseName}.dst`);
-    showToast(`Exportat ${baseName}.dst (${plan.stats.stitchCount.toLocaleString()} impunsaturi).`);
-  } else {
-    const bytes = encodeJEF(plan);
-    downloadBinaryFile(bytes, `${baseName}.jef`);
-    showToast(`Exportat ${baseName}.jef pentru Elna 830L (${plan.stats.stitchCount.toLocaleString()} impunsaturi, ${plan.hoop.id}).`);
+  const isDst = format === 'dst';
+  const bytes = isDst ? encodeDST(plan, baseName) : encodeJEF(plan);
+  const fileName = `${baseName}.${isDst ? 'dst' : 'jef'}`;
+
+  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+    try {
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      const resp = await fetch('/api/save-in-source-dir', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileName, content: btoa(bin), encoding: 'base64' }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data?.ok && data.savedPath) {
+          showToast(`Salvat in folderul Inkscape: ${data.savedPath} (${plan.stats.stitchCount.toLocaleString()} impunsaturi).`, 4500);
+          return;
+        }
+      }
+    } catch { /* fallback to browser download */ }
   }
+
+  downloadBinaryFile(bytes, fileName);
+  showToast(isDst
+    ? `Exportat ${fileName} (${plan.stats.stitchCount.toLocaleString()} impunsaturi).`
+    : `Exportat ${fileName} pentru Elna 830L (${plan.stats.stitchCount.toLocaleString()} impunsaturi, ${plan.hoop.id}).`);
 }
 
 function openEmbroideryPreview(overridePlan = null) {
@@ -2133,9 +2279,28 @@ function updateLaserStatusUI() {
   $('btn-pause-job').textContent = laser.paused ? t('btn_resume') : t('btn_pause');
   $('btn-stop-job').disabled = !laser.connected;
 
+  const btnStopLayer = $('btn-stop-after-layer');
+  if (btnStopLayer) {
+    btnStopLayer.disabled = !laser.connected || !laser.streaming;
+    if (laser.stopAfterLayer) {
+      btnStopLayer.className = 'btn warning full';
+      btnStopLayer.textContent = getLang() === 'en'
+        ? '⏳ Stopping after current layer (click to cancel)'
+        : '⏳ Se opreste dupa stratul curent (click pt anulare)';
+    } else {
+      btnStopLayer.className = 'btn full';
+      btnStopLayer.textContent = getLang() === 'en'
+        ? '⏭ Stop After Current Layer'
+        : '⏭ Stop dupa stratul curent';
+    }
+  }
+
   $('job-progress-fill').style.width = `${laser.progress}%`;
   $('job-progress-pct').textContent = `${laser.progress}%`;
-  $('job-progress-lines').textContent = `${laser.sentLines} / ${laser.totalLines} ${t('lines_word')}`;
+  const layerSuffix = laser.streaming && laser.currentLayerName
+    ? ` · ${laser.currentLayerName.split('(')[0].trim().slice(0, 22)}`
+    : '';
+  $('job-progress-lines').textContent = `${laser.sentLines} / ${laser.totalLines} ${t('lines_word')}${layerSuffix}`;
 }
 
 // ---------- File Imports (SVG / DXF / Raster / Project) ----------
@@ -2558,6 +2723,26 @@ function bindAllActions() {
   });
 
   let currentProjectFileHandle = null;
+  let currentLocalSavedPath = '';
+  let inkServerFilePath = '';
+  const isLocalServerHost = () => (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+
+  const trySaveInLocalSourceDir = async ({ fileName, content, encoding = 'utf8', targetPath = '' }) => {
+    if (!isLocalServerHost()) return null;
+    if (!targetPath && !inkServerFilePath) return null;
+    try {
+      const resp = await fetch('/api/save-in-source-dir', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileName, content, encoding, targetPath }),
+      });
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      return data?.ok ? data : null;
+    } catch {
+      return null;
+    }
+  };
 
   const writeProjectToHandle = async (handle) => {
     const json = store.serializeProject();
@@ -2569,6 +2754,38 @@ function bindAllActions() {
   const saveProjectAs = async () => {
     const base = (store.state.projectName || 'proiect').replace(/[^a-z0-9_-]/gi, '_');
     const suggestedName = base.endsWith('.lburn') ? base : `${base}.lburn`;
+    const json = store.serializeProject();
+
+    // When running locally with an Inkscape file, open native Windows Save dialog directly in Inkscape's source folder!
+    if (isLocalServerHost() && (inkServerFilePath || currentLocalSavedPath)) {
+      try {
+        const resp = await fetch('/api/save-as-dialog', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            suggestedName,
+            filterLabel: 'BurnStitch Project',
+            filterExt: 'lburn',
+            content: json,
+            encoding: 'utf8',
+          }),
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data.cancelled) return;
+          if (data.ok && data.savedPath) {
+            currentLocalSavedPath = data.savedPath;
+            currentProjectFileHandle = null;
+            store.state.projectName = data.fileName.replace(/\.lburn$/i, '');
+            showToast(getLang() === 'en'
+              ? `Saved: ${data.savedPath} ✓`
+              : `Salvat: ${data.savedPath} ✓`, 4000);
+            return;
+          }
+        }
+      } catch { /* fall back to browser picker */ }
+    }
+
     if (typeof window.showSaveFilePicker === 'function') {
       try {
         const handle = await window.showSaveFilePicker({
@@ -2579,6 +2796,7 @@ function bindAllActions() {
           }],
         });
         currentProjectFileHandle = handle;
+        currentLocalSavedPath = '';
         store.state.projectName = handle.name.replace(/\.lburn$/i, '');
         await writeProjectToHandle(handle);
         showToast(getLang() === 'en'
@@ -2590,7 +2808,6 @@ function bindAllActions() {
         console.warn('File System Access Save As fallback:', err);
       }
     }
-    const json = store.serializeProject();
     downloadFile(json, suggestedName, 'application/json');
     showToast(`Proiect salvat ca ${suggestedName}`);
   };
@@ -2607,6 +2824,24 @@ function bindAllActions() {
         if (err?.name === 'AbortError') return;
         console.warn('Overwrite failed, falling back to Save As:', err);
         currentProjectFileHandle = null;
+      }
+    }
+    // Default save directly in Inkscape's source folder (or previously saved local path)!
+    if (isLocalServerHost() && (currentLocalSavedPath || inkServerFilePath)) {
+      const base = (store.state.projectName || 'proiect').replace(/[^a-z0-9_-]/gi, '_');
+      const fileName = base.endsWith('.lburn') ? base : `${base}.lburn`;
+      const saved = await trySaveInLocalSourceDir({
+        fileName,
+        content: store.serializeProject(),
+        encoding: 'utf8',
+        targetPath: currentLocalSavedPath,
+      });
+      if (saved?.savedPath) {
+        currentLocalSavedPath = saved.savedPath;
+        showToast(getLang() === 'en'
+          ? `Saved in Inkscape folder: ${saved.savedPath} ✓`
+          : `Salvat in folderul Inkscape: ${saved.savedPath} ✓`, 4000);
+        return;
       }
     }
     await saveProjectAs();
@@ -2647,6 +2882,7 @@ function bindAllActions() {
     store.state.editor.selectedIds = [];
     store.state.projectName = 'Proiect Nou';
     currentProjectFileHandle = null;
+    currentLocalSavedPath = '';
     cad.tileOverlay = null;
     store.notify('objects');
     cad.render();
@@ -2670,13 +2906,19 @@ function bindAllActions() {
     e.target.value = '';
   });
 
-  const exportGcode = () => {
+  const exportGcode = async () => {
     const res = generateGcode(store.state, { alignTransform: activeAlignTransform });
     if (!res.gcode) {
       showToast('Nu exista trasee active de exportat.');
       return;
     }
     const fname = (store.state.projectName || 'laser_job').replace(/[^a-z0-9_-]/gi, '_') + '.nc';
+    // Save directly into Inkscape's source folder when connected to local server!
+    const saved = await trySaveInLocalSourceDir({ fileName: fname, content: res.gcode, encoding: 'utf8' });
+    if (saved?.savedPath) {
+      showToast(`G-code salvat in folderul Inkscape: ${saved.savedPath} (${res.stats.lineCount} linii, ~${formatDuration(res.stats.estimatedSec)}).`, 4500);
+      return;
+    }
     downloadFile(res.gcode, fname);
     showToast(`G-code exportat (${res.stats.lineCount} linii, ~${formatDuration(res.stats.estimatedSec)}).`);
   };
@@ -2818,7 +3060,7 @@ function bindAllActions() {
         if (cfg.name) l.name = `${cfg.layerId} ${cfg.name}`;
         l.show = cfg.show;
         l.output = cfg.output;
-        l.order = cfg.order;
+        if (!isSameFileResync) l.order = cfg.order;
         if (!isSameFileResync || cfg.mode === 'image') {
           l.mode = cfg.mode;
           l.airAssist = cfg.airAssist;
@@ -2870,6 +3112,10 @@ function bindAllActions() {
             const resp = await fetch(`/api/inkscape-sync/poll?since=${inkServerVersion}`, { cache: 'no-store' });
             if (!resp.ok) { serverSyncBackoff = 8; return; }
             const data = await resp.json();
+            if (data.filePath) {
+              if (inkServerFilePath && inkServerFilePath !== data.filePath) currentLocalSavedPath = '';
+              inkServerFilePath = data.filePath;
+            }
             if (data.version > 0 && !inkFileHandle) {
               updateInkSyncButton(data.projectName || 'Inkscape', !!data.filePath);
             }
@@ -3320,6 +3566,13 @@ function bindAllActions() {
   });
 
   $('btn-stop-job').addEventListener('click', () => grbl.stopStream());
+  $('btn-stop-after-layer')?.addEventListener('click', () => {
+    if (!grbl.streaming) return;
+    const armed = grbl.setStopAfterLayer(!grbl.stopAfterLayer);
+    showToast(armed
+      ? '⏭ Laserul se va opri automat dupa ce termina stratul curent.'
+      : 'Oprirea dupa strat a fost anulata — lucrarea continua normal.');
+  });
 
   const runFrame = async (hull) => {
     if (!grbl.connected) return showToast('Conecteaza laserul USB pentru Framing.');
@@ -3475,32 +3728,66 @@ function bindAllActions() {
     });
   });
 
-  // Move / Jog Controls
+  // Move / Jog Controls (synced seamlessly across BOTH Laser tab & Move tab!)
+  const syncJogParams = (source) => {
+    const stepVal = source === 'laser' ? $('laser-jog-step')?.value : $('jog-step')?.value;
+    const speedVal = source === 'laser' ? $('laser-jog-speed')?.value : $('jog-speed')?.value;
+    if (stepVal !== undefined) {
+      if ($('jog-step')) $('jog-step').value = stepVal;
+      if ($('laser-jog-step')) $('laser-jog-step').value = stepVal;
+    }
+    if (speedVal !== undefined) {
+      if ($('jog-speed')) $('jog-speed').value = speedVal;
+      if ($('laser-jog-speed')) $('laser-jog-speed').value = speedVal;
+    }
+  };
+  $('jog-step')?.addEventListener('change', () => syncJogParams('move'));
+  $('jog-speed')?.addEventListener('change', () => syncJogParams('move'));
+  $('laser-jog-step')?.addEventListener('change', () => syncJogParams('laser'));
+  $('laser-jog-speed')?.addEventListener('change', () => syncJogParams('laser'));
+
   document.querySelectorAll('[data-jog]').forEach(btn => {
     btn.addEventListener('click', () => {
       if (!grbl.connected) return showToast('Laserul nu este conectat.');
       const [sx, sy] = btn.dataset.jog.split(',').map(Number);
-      const step = Number($('jog-step').value) || 10;
-      const feed = Number($('jog-speed').value) || 3000;
+      const step = Number($('jog-step')?.value || $('laser-jog-step')?.value) || 10;
+      const feed = Number($('jog-speed')?.value || $('laser-jog-speed')?.value) || 3000;
       grbl.jog(sx * step, sy * step, feed);
     });
   });
 
-  $('btn-home').addEventListener('click', () => grbl.home());
-  $('btn-unlock').addEventListener('click', () => grbl.unlock());
+  const doHomeLaser = () => {
+    if (!grbl.connected) return showToast('Laserul nu este conectat.');
+    grbl.home();
+  };
+  const doUnlockLaser = () => {
+    if (!grbl.connected) return showToast('Laserul nu este conectat.');
+    grbl.unlock();
+  };
+  $('btn-home').addEventListener('click', doHomeLaser);
+  $('btn-laser-home')?.addEventListener('click', doHomeLaser);
+  $('btn-laser-home-full')?.addEventListener('click', doHomeLaser);
+  $('btn-unlock').addEventListener('click', doUnlockLaser);
+  $('btn-laser-unlock')?.addEventListener('click', doUnlockLaser);
   $('btn-set-origin').addEventListener('click', doSetUserOrigin);
   $('btn-go-origin').addEventListener('click', doGoToUserOrigin);
 
-  $('btn-fire-laser').addEventListener('click', async () => {
+  const toggleFireLaser = async () => {
     if (!grbl.connected) return showToast('Laserul nu este conectat.');
     const next = !store.state.laser.firing;
-    const pwr = Math.min(5, Math.max(0.1, Number($('fire-power').value) || 1.0));
+    const pwr = Math.min(5, Math.max(0.1, Number($('fire-power')?.value) || Number(store.state.machine.framePower) || 2.0));
     await grbl.fireLaser(next, pwr, store.state.machine.sMax);
     store.state.laser.firing = next;
     $('btn-fire-laser').textContent = next ? t('btn_fire_stop') : t('btn_fire');
     $('btn-fire-laser').className = next ? 'btn danger full' : 'btn warning full';
+    if ($('btn-laser-fire-quick')) {
+      $('btn-laser-fire-quick').textContent = next ? '⏹ Stop Fire' : '🔥 Fire';
+      $('btn-laser-fire-quick').className = next ? 'btn danger' : 'btn warning';
+    }
     cad.render();
-  });
+  };
+  $('btn-fire-laser').addEventListener('click', toggleFireLaser);
+  $('btn-laser-fire-quick')?.addEventListener('click', toggleFireLaser);
 
   // Console
   const cmdHistory = [];
@@ -3801,10 +4088,7 @@ function bindAllActions() {
   const doSelectAllOnActiveLayer = () => {
     const sel = store.getSelectedObjects();
     const lid = sel.length ? sel[0].layerId : store.state.editor.activeLayerId;
-    const ids = store.state.objects.filter(o => o.layerId === lid).map(o => o.id);
-    store.setSelection(ids);
-    cad.render();
-    showToast(`Selectat ${ids.length} obiect(e) de pe stratul ${lid}.`);
+    window._bsLayerActions?.selectAllObjectsInLayer(lid);
   };
 
   $('btn-dist-h')?.addEventListener('click', () => distributeSelection('h'));
@@ -3886,7 +4170,7 @@ function bindAllActions() {
     const alt = e.altKey;
     const key = e.key.toLowerCase();
 
-    if (e.key === 'Escape') closeCtxMenu();
+    if (e.key === 'Escape') { closeCtxMenu(); window._bsLayerActions?.closeLayerCtxMenu(); }
     if (e.key === 'F1') { e.preventDefault(); openModal('modal-shortcuts'); return; }
 
     // Always intercept File shortcuts even when focus is inside an input field!
@@ -3929,7 +4213,11 @@ function bindAllActions() {
       else if (key === 'v' && e.shiftKey) { e.preventDefault(); pasteSelection({ inPlace: true }); }
       else if (key === 'v') { e.preventDefault(); pasteSelection({ inPlace: false }); }
       else if (key === 'a' && e.shiftKey) { e.preventDefault(); store.setSelection([]); cad.render(); }
-      else if (key === 'a') { e.preventDefault(); store.setSelection(store.state.objects.map(o => o.id)); cad.render(); }
+      else if (key === 'a') {
+        e.preventDefault();
+        store.setSelection(store.state.objects.filter(o => store.isObjectVisible(o)).map(o => o.id));
+        cad.render();
+      }
       else if (key === 'i') { e.preventDefault(); doInvertSelection(); }
       else if (key === 'e') { e.preventDefault(); if (store.state.appMode === 'embroidery') exportEmbroideryFile('jef'); else exportGcode(); }
       else if (e.shiftKey && key === 'p') { e.preventDefault(); convertSelectionToPaths(); }

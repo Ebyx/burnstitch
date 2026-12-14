@@ -445,12 +445,16 @@ export function generateFillHatch(polylines, {
   bidirectional = true,
   overscan = 0,
 } = {}) {
-  const closedPolys = polylines.filter(sp => sp.closed && sp.points.length >= 3);
+  const closedPolys = polylines.filter(sp =>
+    sp.points && sp.points.length >= 3 && (sp.closed || dist(sp.points[0], sp.points[sp.points.length - 1]) <= 0.05)
+  );
   if (!closedPolys.length) return [];
 
   const interval = Math.max(0.03, Number(lineInterval) || 0.15);
   const angles = crossHatch ? [scanAngle, scanAngle + 90] : [scanAngle];
   const allSegments = [];
+  // Keep all letters/shapes on the same horizontal row in ONE continuous end-to-end sweep (LightBurn Fill All At Once)
+  const maxContinuousGap = Math.max(35, overscan * 6);
 
   for (const angle of angles) {
     // Rotate polygons into scanline-horizontal space
@@ -497,23 +501,37 @@ export function generateFillHatch(polylines, {
         if (xEnd - xStart < 0.01) continue;
         rowSegs.push({ x0: xStart, x1: xEnd, y });
       }
+      if (!rowSegs.length) continue;
 
       const reverseRow = bidirectional && (lineIndex % 2 === 1);
       if (reverseRow) rowSegs.reverse();
+      const dir = reverseRow ? -1 : 1;
 
-      for (const seg of rowSegs) {
+      // Group row segments into continuous horizontal sweeps (overscan ONLY at outer start & end of each sweep!)
+      let prevEndX = null;
+      for (let i = 0; i < rowSegs.length; i++) {
+        const seg = rowSegs[i];
         const startX = reverseRow ? seg.x1 : seg.x0;
         const endX = reverseRow ? seg.x0 : seg.x1;
-        const dir = reverseRow ? -1 : 1;
+        const nextSeg = i + 1 < rowSegs.length ? rowSegs[i + 1] : null;
+        const nextStartX = nextSeg ? (reverseRow ? nextSeg.x1 : nextSeg.x0) : null;
+
+        const gapBefore = prevEndX === null ? Infinity : Math.abs(startX - prevEndX);
+        const gapAfter = nextStartX === null ? Infinity : Math.abs(nextStartX - endX);
+        const startsNewRun = gapBefore > maxContinuousGap;
+        const endsRun = gapAfter > maxContinuousGap;
 
         const a = rotatePoint(startX, seg.y, angle);
         const b = rotatePoint(endX, seg.y, angle);
-        const item = { a, b };
-        if (overscan > 0) {
+        const item = { a, b, continuous: !startsNewRun };
+        if (overscan > 0 && startsNewRun) {
           item.leadIn = rotatePoint(startX - dir * overscan, seg.y, angle);
+        }
+        if (overscan > 0 && endsRun) {
           item.leadOut = rotatePoint(endX + dir * overscan, seg.y, angle);
         }
         allSegments.push(item);
+        prevEndX = endX;
       }
       lineIndex++;
     }
