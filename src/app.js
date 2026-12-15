@@ -1,5 +1,5 @@
 // Main Application Controller for BurnStitch (Mecpow X5 Pro 30W/33W & Elna eXpressive 830L)
-import { store, LAYER_PALETTE, MATERIAL_PRESETS, genId } from './state.js';
+import { store, APP_VERSION, LAYER_PALETTE, MATERIAL_PRESETS, genId } from './state.js';
 import {
   getObjectBounds,
   getCombinedBounds,
@@ -23,6 +23,8 @@ import { ELNA_830L_HOOPS, generateEmbroideryPlan, encodeJEF, encodeDST, decodeJE
 import { runQualityAdvisor, computeIdealTextEmbroideryParams } from './advisor.js';
 
 const $ = (id) => document.getElementById(id);
+if ($('app-version')) $('app-version').textContent = APP_VERSION;
+document.title = `BurnStitch ${APP_VERSION} — CAD/CAM Laser GRBL & Broderie Elna 830L`;
 
 let toastTimer = null;
 function showToast(msg, duration = 2600) {

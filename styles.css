@@ -33,6 +33,12 @@ html, body { height: 100%; overflow: hidden; background: var(--bg-0); color: var
 .brand { display: flex; align-items: center; gap: 5px; padding-right: 8px; border-right: 1px solid var(--border); flex-shrink: 0; }
 .brand-icon { color: var(--orange); font-size: 15px; }
 .brand-name { font-weight: 700; font-size: 13px; letter-spacing: 0.2px; }
+.brand-version {
+  font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+  color: #bae6fd; background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.4); border-radius: 4px;
+  padding: 1px 5px; line-height: 1.3; letter-spacing: 0.2px;
+}
 
 .top-group { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
 .top-group.right { margin-left: auto; }

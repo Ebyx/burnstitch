@@ -453,8 +453,6 @@ export function generateFillHatch(polylines, {
   const interval = Math.max(0.03, Number(lineInterval) || 0.15);
   const angles = crossHatch ? [scanAngle, scanAngle + 90] : [scanAngle];
   const allSegments = [];
-  // Keep all letters/shapes on the same horizontal row in ONE continuous end-to-end sweep (LightBurn Fill All At Once)
-  const maxContinuousGap = Math.max(35, overscan * 6);
 
   for (const angle of angles) {
     // Rotate polygons into scanline-horizontal space
@@ -507,31 +505,25 @@ export function generateFillHatch(polylines, {
       if (reverseRow) rowSegs.reverse();
       const dir = reverseRow ? -1 : 1;
 
-      // Group row segments into continuous horizontal sweeps (overscan ONLY at outer start & end of each sweep!)
-      let prevEndX = null;
+      // Sweep the ENTIRE horizontal row from one end to the other in ONE continuous pass
+      // (overscan ONLY at the very start & very end of the row; smooth G1 S0 across all gaps!)
       for (let i = 0; i < rowSegs.length; i++) {
         const seg = rowSegs[i];
         const startX = reverseRow ? seg.x1 : seg.x0;
         const endX = reverseRow ? seg.x0 : seg.x1;
-        const nextSeg = i + 1 < rowSegs.length ? rowSegs[i + 1] : null;
-        const nextStartX = nextSeg ? (reverseRow ? nextSeg.x1 : nextSeg.x0) : null;
-
-        const gapBefore = prevEndX === null ? Infinity : Math.abs(startX - prevEndX);
-        const gapAfter = nextStartX === null ? Infinity : Math.abs(nextStartX - endX);
-        const startsNewRun = gapBefore > maxContinuousGap;
-        const endsRun = gapAfter > maxContinuousGap;
+        const isFirst = i === 0;
+        const isLast = i === rowSegs.length - 1;
 
         const a = rotatePoint(startX, seg.y, angle);
         const b = rotatePoint(endX, seg.y, angle);
-        const item = { a, b, continuous: !startsNewRun };
-        if (overscan > 0 && startsNewRun) {
+        const item = { a, b, continuous: !isFirst };
+        if (overscan > 0 && isFirst) {
           item.leadIn = rotatePoint(startX - dir * overscan, seg.y, angle);
         }
-        if (overscan > 0 && endsRun) {
+        if (overscan > 0 && isLast) {
           item.leadOut = rotatePoint(endX + dir * overscan, seg.y, angle);
         }
         allSegments.push(item);
-        prevEndX = endX;
       }
       lineIndex++;
     }
