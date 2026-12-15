@@ -1,6 +1,6 @@
 // Importers: SVG (full paths/transforms/units), DXF (with bulge arcs & B-splines), and Raster Images (with Dithering)
 import { LAYER_PALETTE } from './state.js';
-import { createPathObjectFromWorldSubpaths } from './geometry.js';
+import { createPathObjectFromWorldSubpaths, getWorldPolylines } from './geometry.js';
 
 // ---------- Color Matching to LightBurn Layer Palette ----------
 function parseHexOrRgb(str) {
@@ -2161,4 +2161,163 @@ export function importInkscapeSVG(svgText, {
   }
 
   return { objects, textSpecs, bitmapSpecs, layerConfigs, pageWidthMm, pageHeightMm };
+}
+
+function escapeXmlAttr(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function fmtSvgNum(n) {
+  const v = Math.abs(n) < 1e-4 ? 0 : n;
+  return v.toFixed(3).replace(/\.?0+$/, '') || '0';
+}
+
+/**
+ * Exports the active BurnStitch state into a 1:1 mm Inkscape-native SVG preserving:
+ * - Page size = bedWidth × bedHeight mm (exact 0.000mm round-trip with importInkscapeSVG!)
+ * - All layers (`inkscape:groupmode="layer"`, label, visibility, Cut/Fill/Image/Tool styling)
+ * - Nested Groups (`<g>`)
+ * - Vector shapes (`<path>`), `<text>`, and embedded raster `<image>` (with rotation & flip)
+ */
+export function exportInkscapeSVG(state) {
+  const bedW = Math.max(10, Number(state?.machine?.bedWidth) || 600);
+  const bedH = Math.max(10, Number(state?.machine?.bedHeight) || 600);
+  const objects = state?.objects || [];
+  const layers = state?.layers || {};
+  const flipY = (y) => bedH - y;
+
+  // Determine ordered used layers (keep exact layer order!)
+  const usedIds = new Set(objects.map(o => o.layerId));
+  const usedLayers = Object.values(layers)
+    .filter(l => usedIds.has(l.id))
+    .sort((a, b) => a.order - b.order);
+
+  const shapeStyleForLayer = (layer) => {
+    const col = layer?.color || '#000000';
+    if (layer?.isTool || layer?.mode === 'tool') {
+      return `fill:none;stroke:${col};stroke-width:0.25;stroke-dasharray:2,2`;
+    }
+    if (layer?.mode === 'fill') {
+      return `fill:${col};stroke:none`;
+    }
+    if (layer?.mode === 'fill+line') {
+      return `fill:${col};fill-opacity:0.35;stroke:${col};stroke-width:0.25`;
+    }
+    return `fill:none;stroke:${col};stroke-width:0.25;stroke-linecap:round;stroke-linejoin:round`;
+  };
+
+  const renderObjectSvg = (obj, layer, indent) => {
+    const safeId = escapeXmlAttr(obj.id || 'obj');
+    const safeLbl = obj.name ? ` inkscape:label="${escapeXmlAttr(obj.name)}"` : '';
+    const style = shapeStyleForLayer(layer);
+
+    if (obj.type === 'image' && obj.dataUrl) {
+      const w = Math.max(0.5, Number(obj.w) || 10);
+      const h = Math.max(0.5, Number(obj.h) || 10);
+      const cxSvg = Number(obj.cx) || 0;
+      const cySvg = flipY(Number(obj.cy) || 0);
+      const x = cxSvg - w / 2;
+      const y = cySvg - h / 2;
+      const transforms = [];
+      if (obj.rotation) transforms.push(`rotate(${fmtSvgNum(-obj.rotation)} ${fmtSvgNum(cxSvg)} ${fmtSvgNum(cySvg)})`);
+      if (obj.flipX || obj.flipY) {
+        const sx = obj.flipX ? -1 : 1;
+        const sy = obj.flipY ? -1 : 1;
+        transforms.push(`translate(${fmtSvgNum(cxSvg)} ${fmtSvgNum(cySvg)}) scale(${sx} ${sy}) translate(${fmtSvgNum(-cxSvg)} ${fmtSvgNum(-cySvg)})`);
+      }
+      const trAttr = transforms.length ? ` transform="${transforms.join(' ')}"` : '';
+      return `${indent}<image id="${safeId}"${safeLbl} x="${fmtSvgNum(x)}" y="${fmtSvgNum(y)}" width="${fmtSvgNum(w)}" height="${fmtSvgNum(h)}" preserveAspectRatio="none"${trAttr} xlink:href="${escapeXmlAttr(obj.dataUrl)}" />`;
+    }
+
+    if (obj.type === 'text' && obj.text) {
+      const col = layer?.color || '#000000';
+      const fsEm = Math.max(1.6, (Number(obj.fontSize) || 12) / 0.75);
+      const xSvg = Number(obj.cx) || 0;
+      const baselineYWorld = (Number(obj.cy) || 0) - (Number(obj.h) || obj.fontSize || 12) * 0.45;
+      const ySvg = flipY(baselineYWorld);
+      const trAttr = obj.rotation
+        ? ` transform="rotate(${fmtSvgNum(-obj.rotation)} ${fmtSvgNum(xSvg)} ${fmtSvgNum(ySvg)})"`
+        : '';
+      return `${indent}<text id="${safeId}"${safeLbl} x="${fmtSvgNum(xSvg)}" y="${fmtSvgNum(ySvg)}" text-anchor="middle"${trAttr} style="font-size:${fmtSvgNum(fsEm)}px;font-family:Arial,sans-serif;fill:${col};stroke:none">${escapeXmlAttr(obj.text)}</text>`;
+    }
+
+    const polys = getWorldPolylines(obj);
+    if (!polys.length) return '';
+    const dParts = [];
+    for (const sp of polys) {
+      if (!sp.points || sp.points.length < 2) continue;
+      dParts.push(`M ${fmtSvgNum(sp.points[0].x)} ${fmtSvgNum(flipY(sp.points[0].y))}`);
+      for (let i = 1; i < sp.points.length; i++) {
+        dParts.push(`L ${fmtSvgNum(sp.points[i].x)} ${fmtSvgNum(flipY(sp.points[i].y))}`);
+      }
+      if (sp.closed) dParts.push('Z');
+    }
+    if (!dParts.length) return '';
+    return `${indent}<path id="${safeId}"${safeLbl} d="${dParts.join(' ')}" style="${style}" />`;
+  };
+
+  // Build nested <g> tree for objects within a layer (groupIds is [innermost, ..., outermost])
+  const buildGroupNodes = (objs, layer, indent) => {
+    const rootNode = { id: null, children: new Map(), items: [] };
+    for (const o of objs) {
+      const chain = Array.isArray(o.groupIds) && o.groupIds.length ? [...o.groupIds].reverse() : [];
+      let cur = rootNode;
+      for (const gid of chain) {
+        if (!cur.children.has(gid)) {
+          cur.children.set(gid, { id: gid, children: new Map(), items: [] });
+        }
+        cur = cur.children.get(gid);
+      }
+      cur.items.push(o);
+    }
+
+    const lines = [];
+    const emitNode = (node, pad) => {
+      for (const o of node.items) {
+        const s = renderObjectSvg(o, layer, pad);
+        if (s) lines.push(s);
+      }
+      for (const [gid, child] of node.children.entries()) {
+        lines.push(`${pad}<g id="${escapeXmlAttr(gid)}">`);
+        emitNode(child, pad + '  ');
+        lines.push(`${pad}</g>`);
+      }
+    };
+    emitNode(rootNode, indent);
+    return lines;
+  };
+
+  const projName = state?.projectName || 'BurnStitch_Design';
+  const docName = projName.toLowerCase().endsWith('.svg') ? projName : `${projName}.svg`;
+  const out = [
+    '<?xml version="1.0" encoding="UTF-8" standalone="no"?>',
+    `<svg xmlns="http://www.w3.org/2000/svg"`,
+    `     xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"`,
+    `     xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"`,
+    `     xmlns:xlink="http://www.w3.org/1999/xlink"`,
+    `     width="${fmtSvgNum(bedW)}mm" height="${fmtSvgNum(bedH)}mm"`,
+    `     viewBox="0 0 ${fmtSvgNum(bedW)} ${fmtSvgNum(bedH)}"`,
+    `     version="1.1"`,
+    `     sodipodi:docname="${escapeXmlAttr(docName)}">`,
+    `  <sodipodi:namedview id="namedview1" pagecolor="#ffffff" bordercolor="#666666" inkscape:document-units="mm" units="mm" showgrid="true" />`,
+  ];
+
+  for (const layer of usedLayers) {
+    const layerObjs = objects.filter(o => o.layerId === layer.id);
+    if (!layerObjs.length) continue;
+    // Strip redundant "C02 " prefix so round-trips don't accumulate prefixes
+    const cleanLabel = String(layer.name || layer.id).replace(new RegExp(`^${layer.id}\\s+`), '').trim() || layer.id;
+    const disp = layer.show === false ? ' style="display:none"' : '';
+    out.push(`  <g inkscape:groupmode="layer" id="bs_layer_${escapeXmlAttr(layer.id)}" inkscape:label="${escapeXmlAttr(cleanLabel)}"${disp}>`);
+    out.push(...buildGroupNodes(layerObjs, layer, '    '));
+    out.push('  </g>');
+  }
+
+  out.push('</svg>');
+  return out.join('\n');
 }

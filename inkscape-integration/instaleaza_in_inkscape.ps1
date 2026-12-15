@@ -41,16 +41,21 @@ foreach ($T in $Targets) {
     Copy-Item (Join-Path $SrcDir "templates\default.svg") $DstTpl -Force
     Write-Host "  [OK] Sablon implicit 600x600 mm (straturi Gravare + Taiere) -> $DstTpl" -ForegroundColor Green
 
-    # 3. Install BurnStitch Laser (Auto-Sync Ctrl+S) & Elna EmbroideryEditor extensions
+    # 3. Install BurnStitch Laser (Auto-Sync Ctrl+S), Pull from BurnStitch, .lburn File->Open & Elna EmbroideryEditor extensions
     $ExtDir = Join-Path $T "extensions"
     New-Item -ItemType Directory -Force -Path $ExtDir | Out-Null
-    foreach ($f in @("burnstitch_laser.inx", "burnstitch_laser.py", "burnstitch_elna.inx", "burnstitch_elna.py")) {
+    foreach ($f in @(
+        "burnstitch_laser.inx", "burnstitch_laser.py",
+        "burnstitch_pull.inx", "burnstitch_pull.py",
+        "burnstitch_lburn_input.inx", "burnstitch_lburn_input.py",
+        "burnstitch_elna.inx", "burnstitch_elna.py"
+    )) {
         Copy-Item (Join-Path $SrcDir "extensions\$f") (Join-Path $ExtDir $f) -Force
     }
     $BurnStitchRoot = Split-Path -Parent $SrcDir
     $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText((Join-Path $ExtDir "burnstitch_path.txt"), $BurnStitchRoot, $Utf8NoBom)
-    Write-Host "  [OK] Extensii BurnStitch (Laser Auto-Sync + Elna EmbroideryEditor) -> $ExtDir" -ForegroundColor Green
+    Write-Host "  [OK] Extensii BurnStitch (Laser Auto-Sync + Pull din BurnStitch + Open .lburn + Elna) -> $ExtDir" -ForegroundColor Green
 
     # 4. Update Inkscape preferences.xml to activate keys/default.xml cleanly (with backup)
     $PrefsPath = Join-Path $T "preferences.xml"

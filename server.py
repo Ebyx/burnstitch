@@ -53,6 +53,27 @@ INK_STATE = {
 }
 
 
+BS_SNAPSHOT = {
+    "svg": "",
+    "projectName": "BurnStitch_Design",
+    "updatedAt": 0,
+}
+
+
+def find_inkscape_exe():
+    local_app = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+    candidates = [
+        os.path.join(local_app, "Microsoft", "WindowsApps", "inkscape.exe"),
+        r"C:\Program Files\Inkscape\bin\inkscape.exe",
+        r"C:\Program Files\Inkscape\inkscape.exe",
+        r"C:\Program Files (x86)\Inkscape\bin\inkscape.exe",
+    ]
+    for p in candidates:
+        if os.path.isfile(p):
+            return p
+    return None
+
+
 def find_embroidery_editor():
     candidates = [
         r"C:\Program Files (x86)\elna\EmbroideryEditor\EmbroideryEditor.exe",
@@ -134,6 +155,15 @@ class BurnStitchHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
         path_only = parsed.path
+
+        if path_only == "/api/burnstitch-snapshot":
+            return self._send_json(200, {
+                "ok": bool(BS_SNAPSHOT["svg"]),
+                "svg": BS_SNAPSHOT["svg"],
+                "projectName": BS_SNAPSHOT["projectName"],
+                "updatedAt": BS_SNAPSHOT["updatedAt"],
+                "filePath": INK_STATE["filePath"],
+            })
 
         if path_only == "/api/local-capabilities":
             exe = find_embroidery_editor()
@@ -223,6 +253,62 @@ class BurnStitchHandler(BaseHTTPRequestHandler):
         if path_only == "/api/inkscape-stop-watch":
             INK_STATE["filePath"] = ""
             return self._send_json(200, {"ok": True})
+
+        if path_only == "/api/burnstitch-snapshot":
+            try:
+                data = json.loads(raw.decode("utf-8", errors="replace") or "{}")
+                svg = str(data.get("svg") or "")
+                if "<svg" in svg:
+                    BS_SNAPSHOT["svg"] = svg
+                    BS_SNAPSHOT["projectName"] = str(data.get("projectName") or "BurnStitch_Design")
+                    BS_SNAPSHOT["updatedAt"] = int(time.time() * 1000)
+                return self._send_json(200, {"ok": True, "updatedAt": BS_SNAPSHOT["updatedAt"]})
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+
+        if path_only == "/api/open-in-inkscape":
+            try:
+                data = json.loads(raw.decode("utf-8", errors="replace") or "{}")
+                svg = str(data.get("svg") or "")
+                if "<svg" not in svg:
+                    return self._send_json(400, {"ok": False, "error": "Continut SVG invalid."})
+                raw_proj = re.sub(r"\.(lburn|svg)$", "", str(data.get("projectName") or "BurnStitch_Design"), flags=re.I)
+                safe_name = re.sub(r'[<>:"/\\|?*]', "_", raw_proj).strip() or "BurnStitch_Design"
+                pref_dir = str(data.get("preferredDir") or "")
+                if pref_dir and os.path.isdir(pref_dir):
+                    out_dir = pref_dir
+                elif INK_STATE["filePath"] and os.path.isdir(os.path.dirname(INK_STATE["filePath"])):
+                    out_dir = os.path.dirname(INK_STATE["filePath"])
+                else:
+                    out_dir = os.path.join(os.path.expanduser("~"), "Documents", "BurnStitch_Inkscape")
+                    os.makedirs(out_dir, exist_ok=True)
+                out_path = os.path.join(out_dir, f"{safe_name}.svg")
+                with open(out_path, "w", encoding="utf-8") as f:
+                    f.write(svg)
+                st = os.stat(out_path)
+                INK_STATE["filePath"] = out_path
+                INK_STATE["projectName"] = safe_name
+                INK_STATE["svg"] = svg
+                INK_STATE["lastMtimeMs"] = st.st_mtime * 1000.0
+                INK_STATE["lastSize"] = st.st_size
+                BS_SNAPSHOT["svg"] = svg
+                BS_SNAPSHOT["projectName"] = safe_name
+                BS_SNAPSHOT["updatedAt"] = int(time.time() * 1000)
+
+                ink_exe = find_inkscape_exe()
+                creationflags = 0x00000008
+                if ink_exe:
+                    subprocess.Popen([ink_exe, out_path], creationflags=creationflags)
+                else:
+                    os.startfile(out_path)
+                return self._send_json(200, {
+                    "ok": True,
+                    "filePath": out_path,
+                    "projectName": safe_name,
+                    "launchedVia": "Inkscape" if ink_exe else "default",
+                })
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": str(e)})
 
         if path_only == "/api/save-in-source-dir":
             try:

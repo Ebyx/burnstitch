@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<inkscape-extension xmlns="http://www.inkscape.org/namespace/inkscape/extension">
+  <name>📥 Preia desenul din BurnStitch</name>
+  <id>org.burnstitch.pull</id>
+  <effect needs-live-preview="false" needs-gui="false">
+    <object-type>all</object-type>
+    <effects-menu>
+      <submenu name="BurnStitch" />
+    </effects-menu>
+  </effect>
+  <script>
+    <command location="inx" interpreter="python">burnstitch_pull.py</command>
+  </script>
+</inkscape-extension>

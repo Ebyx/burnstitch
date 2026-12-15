@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<inkscape-extension xmlns="http://www.inkscape.org/namespace/inkscape/extension">
+  <name>BurnStitch Project (.lburn)</name>
+  <id>org.burnstitch.input.lburn</id>
+  <input>
+    <extension>.lburn</extension>
+    <mimetype>application/json</mimetype>
+    <filetypename>BurnStitch Project (*.lburn)</filetypename>
+    <filetypetooltip>Deschide proiecte salvate din BurnStitch (1:1 mm, straturi, grupuri, vectori, text &amp; imagini)</filetypetooltip>
+  </input>
+  <script>
+    <command location="inx" interpreter="python">burnstitch_lburn_input.py</command>
+  </script>
+</inkscape-extension>

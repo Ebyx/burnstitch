@@ -27,7 +27,7 @@ import {
   autoJoinPolylines,
   polygonSignedArea,
 } from '../src/geometry.js';
-import { importDXF, importGcode, importLightBurn, importInkscapeSVG } from '../src/importers.js';
+import { importDXF, importGcode, importLightBurn, importInkscapeSVG, exportInkscapeSVG } from '../src/importers.js';
 import { generateGcode, generateFrameGcode } from '../src/cam.js';
 import { parseGcodeToSegments, buildResumeGcodeFromSegment } from '../src/preview.js';
 import { buildPatternTiles, computePrintCutAlignment } from '../src/printcut.js';
@@ -593,6 +593,26 @@ const namedRes = importInkscapeSVG(namedLayerSvg, { bedWidth: 600, bedHeight: 60
 assert.equal(namedRes.layerConfigs.length, 3, 'Top-level Layer_* groups must map to 3 distinct layers');
 assert.equal(namedRes.layerConfigs[2].mode, 'tool', 'Layer_3_Ghid_Etichete_NU_TAIA must map to non-output Tool layer');
 assert.equal(namedRes.objects[1].groupIds, undefined, 'Direct shapes inside Layer_2_Contur must NOT be wrapped in a giant group');
+
+// Two-way BurnStitch <-> Inkscape SVG round-trip verification (0.00mm drift, layers, groups, text & raster!)
+const rtState = createInitialState();
+rtState.projectName = 'RoundTripDemo';
+rtState.layers.C02.mode = 'line';
+rtState.layers.C03.mode = 'fill';
+rtState.objects = [
+  { id: 'rt_r1', type: 'rect', name: 'CutBox', layerId: 'C02', cx: 120, cy: 85, w: 60, h: 40, rotation: 0, groupIds: ['grp_rt'] },
+  { id: 'rt_e1', type: 'ellipse', name: 'FillDot', layerId: 'C03', cx: 120, cy: 85, w: 20, h: 20, rotation: 0 },
+  { id: 'rt_t1', type: 'text', name: 'Label', layerId: 'C03', text: 'BURN', fontSize: 12, cx: 200, cy: 150, w: 40, h: 12, rotation: 0 },
+  { id: 'rt_i1', type: 'image', name: 'Photo', layerId: 'C15', cx: 300, cy: 200, w: 50, h: 30, rotation: 0, dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' },
+];
+const exportedSvg = exportInkscapeSVG(rtState);
+const rtBack = importInkscapeSVG(exportedSvg, { bedWidth: 600, bedHeight: 600, fileName: 'rt', preservePageCoords: true });
+assert.equal(rtBack.objects.length, 2, 'Round-trip SVG must restore both vector shapes');
+assert.equal(rtBack.textSpecs.length, 1, 'Round-trip SVG must restore text');
+assert.equal(rtBack.bitmapSpecs.length, 1, 'Round-trip SVG must restore embedded raster image');
+assert.ok(Math.abs(rtBack.objects[0].cx - 120) < 0.05 && Math.abs(rtBack.objects[0].cy - 85) < 0.05, 'Round-trip rect must have 0.00mm coordinate drift');
+assert.ok(Math.abs(rtBack.bitmapSpecs[0].cx - 300) < 0.05 && Math.abs(rtBack.bitmapSpecs[0].cy - 200) < 0.05, 'Round-trip raster image must keep exact coordinates');
+assert.ok(rtBack.objects[0].groupIds?.length === 1, 'Round-trip must preserve object groups');
 assert.deepEqual(namedRes.objects[0].groupIds, ['inkgrp_grp_inner', 'inkgrp_grp_outer'], 'Nested groupIds must be [innermost, ..., outermost] so .pop() ungroups outermost first');
 assert.equal(namedRes.textSpecs[0].textAnchor, 'start');
 assert.equal(namedRes.textSpecs[1].textAnchor, 'middle');

@@ -39,6 +39,22 @@ function findEmbroideryEditorExe() {
   return null;
 }
 
+function findInkscapeExe() {
+  const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const candidates = [
+    path.join(localApp, 'Microsoft', 'WindowsApps', 'inkscape.exe'),
+    'C:\\Program Files\\Inkscape\\bin\\inkscape.exe',
+    'C:\\Program Files\\Inkscape\\inkscape.exe',
+    'C:\\Program Files (x86)\\Inkscape\\bin\\inkscape.exe',
+  ];
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) return p;
+    } catch { /* ignore */ }
+  }
+  return null;
+}
+
 const server = http.createServer((req, res) => {
   const fullUrl = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
   const urlPath = fullUrl.pathname;
@@ -47,7 +63,11 @@ const server = http.createServer((req, res) => {
   if (!server._inkState) {
     server._inkState = { version: 0, filePath: '', projectName: '', svg: '', lastMtimeMs: 0, lastSize: 0, updatedAt: 0, lastPollAt: 0 };
   }
+  if (!server._bsSnapshot) {
+    server._bsSnapshot = { svg: '', projectName: 'BurnStitch_Design', updatedAt: 0 };
+  }
   const ink = server._inkState;
+  const bsSnap = server._bsSnapshot;
 
   const inlineLinkedSvgImages = (svgText, svgFilePath) => {
     if (!svgText || !svgFilePath || !/<image\b/i.test(svgText)) return svgText;
@@ -152,6 +172,105 @@ const server = http.createServer((req, res) => {
     ink.filePath = '';
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  // Two-way Live Snapshot: BurnStitch pushes its active canvas SVG so Inkscape can Pull it with 1 click!
+  if (req.method === 'POST' && urlPath === '/api/burnstitch-snapshot') {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      try {
+        const data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        if (typeof data.svg === 'string' && data.svg.includes('<svg')) {
+          bsSnap.svg = data.svg;
+          bsSnap.projectName = String(data.projectName || 'BurnStitch_Design');
+          bsSnap.updatedAt = Date.now();
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, updatedAt: bsSnap.updatedAt }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && urlPath === '/api/burnstitch-snapshot') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+    res.end(JSON.stringify({
+      ok: !!bsSnap.svg,
+      svg: bsSnap.svg,
+      projectName: bsSnap.projectName,
+      updatedAt: bsSnap.updatedAt,
+      filePath: ink.filePath || '',
+    }));
+    return;
+  }
+
+  // BurnStitch -> Inkscape 1-click Round-Trip: writes 1:1 SVG, arms Ctrl+S Auto-Sync, and opens Inkscape!
+  if (req.method === 'POST' && urlPath === '/api/open-in-inkscape') {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      try {
+        const data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        const svg = String(data.svg || '');
+        if (!svg.includes('<svg')) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Continut SVG invalid.' }));
+          return;
+        }
+        const rawProj = String(data.projectName || 'BurnStitch_Design').replace(/\.lburn$/i, '').replace(/\.svg$/i, '');
+        const safeName = rawProj.replace(/[<>:"/\\|?*]/g, '_').trim() || 'BurnStitch_Design';
+        let outDir = '';
+        if (data.preferredDir && fs.existsSync(data.preferredDir)) {
+          outDir = data.preferredDir;
+        } else if (ink.filePath && fs.existsSync(path.dirname(ink.filePath))) {
+          outDir = path.dirname(ink.filePath);
+        } else {
+          outDir = path.join(os.homedir(), 'Documents', 'BurnStitch_Inkscape');
+          fs.mkdirSync(outDir, { recursive: true });
+        }
+        const outPath = path.join(outDir, `${safeName}.svg`);
+        fs.writeFileSync(outPath, svg, 'utf8');
+
+        // Arm Ctrl+S Auto-Sync immediately on this exported SVG (without triggering an immediate re-import loop)
+        const st = fs.statSync(outPath);
+        ink.filePath = outPath;
+        ink.projectName = safeName;
+        ink.svg = svg;
+        ink.lastMtimeMs = st.mtimeMs;
+        ink.lastSize = st.size;
+        bsSnap.svg = svg;
+        bsSnap.projectName = safeName;
+        bsSnap.updatedAt = Date.now();
+
+        const inkExe = findInkscapeExe();
+        if (inkExe) {
+          const child = spawn(inkExe, [outPath], { detached: true, stdio: 'ignore' });
+          child.unref();
+        } else if (process.platform === 'win32') {
+          exec(`start "" "${outPath}"`);
+        } else if (process.platform === 'darwin') {
+          exec(`open -a Inkscape "${outPath}"`);
+        } else {
+          exec(`inkscape "${outPath}"`);
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({
+          ok: true,
+          filePath: outPath,
+          projectName: safeName,
+          launchedVia: inkExe ? 'Inkscape' : 'default',
+        }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
     return;
   }
 

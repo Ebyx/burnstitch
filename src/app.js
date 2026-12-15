@@ -11,7 +11,7 @@ import {
   autoJoinPolylines,
 } from './geometry.js';
 import { buildVectorText, buildRichVectorText, getAllFonts, registerCustomFont, clearFontTraceCache } from './font.js';
-import { importSVG, importInkscapeSVG, importDXF, importGcode, importLightBurn, loadImageFile } from './importers.js';
+import { importSVG, importInkscapeSVG, exportInkscapeSVG, importDXF, importGcode, importLightBurn, loadImageFile } from './importers.js';
 import { generateGcode, generateFrameGcode, getOriginAnchor } from './cam.js';
 import { GrblController } from './grbl.js';
 import { CadCanvas } from './canvas.js';
@@ -3137,6 +3137,44 @@ function bindAllActions() {
   inkPollTimer = setInterval(pollInkscapeSync, 550);
   setTimeout(pollInkscapeSync, 250);
 
+  // BurnStitch -> Inkscape 1-Click Round-Trip (Export 1:1 SVG, arm Ctrl+S Auto-Sync & open Inkscape!)
+  $('btn-open-inkscape')?.addEventListener('click', async (e) => {
+    if (!store.state.objects.length) {
+      showToast('Nu exista niciun desen pe masa de trimis in Inkscape.');
+      return;
+    }
+    const svg = exportInkscapeSVG(store.state);
+    const base = (store.state.projectName || 'BurnStitch_Design').replace(/\.lburn$/i, '').replace(/\.svg$/i, '').replace(/[^a-z0-9_-]/gi, '_') || 'BurnStitch_Design';
+    if (!e.shiftKey && isLocalServerHost()) {
+      try {
+        const prefDir = currentLocalSavedPath
+          ? currentLocalSavedPath.replace(/[\\/][^\\/]+$/, '')
+          : '';
+        const resp = await fetch('/api/open-in-inkscape', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            svg,
+            projectName: store.state.projectName || base,
+            preferredDir: prefDir,
+          }),
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data?.ok) {
+            inkServerFilePath = data.filePath || inkServerFilePath;
+            inkSyncedSourceKey = `server:${inkServerFilePath || data.projectName}`;
+            updateInkSyncButton(data.projectName || base, true);
+            showToast(`✏️ Deschis in Inkscape: ${data.filePath} — apasa Ctrl+S in Inkscape pentru actualizare live in BurnStitch!`, 5500);
+            return;
+          }
+        }
+      } catch { /* fall back to SVG download */ }
+    }
+    downloadFile(svg, `${base}.svg`, 'image/svg+xml');
+    showToast(`Exportat ${base}.svg (1:1 mm Inkscape) — deschide-l in Inkscape!`);
+  });
+
   $('btn-inkscape-watch')?.addEventListener('click', async () => {
     if (inkFileHandle) {
       inkFileHandle = null;
@@ -4335,6 +4373,28 @@ function loadStarterDemo() {
   ], false, false);
 }
 
+// Keep local server live snapshot updated so Inkscape can Pull the active BurnStitch canvas with 1 click!
+let _bsSnapTimer = null;
+function scheduleBurnStitchSnapshot() {
+  if (location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
+  if (_bsSnapTimer) clearTimeout(_bsSnapTimer);
+  _bsSnapTimer = setTimeout(async () => {
+    _bsSnapTimer = null;
+    if (!store.state.objects.length) return;
+    try {
+      const svg = exportInkscapeSVG(store.state);
+      await fetch('/api/burnstitch-snapshot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          svg,
+          projectName: store.state.projectName || 'BurnStitch_Design',
+        }),
+      });
+    } catch { /* ignore when offline */ }
+  }, 550);
+}
+
 // ---------- Bootstrap ----------
 store.subscribe((state, event) => {
   renderPalette();
@@ -4358,6 +4418,9 @@ store.subscribe((state, event) => {
   }
   renderQualityAdvisor();
   if (event === 'tool') setTool(state.editor.tool);
+  if (event === 'objects' || event === 'transform' || event === 'layers') {
+    scheduleBurnStitchSnapshot();
+  }
   cad.render();
 });
 
@@ -4379,5 +4442,6 @@ updateLaserStatusUI();
 applyUiLayout();
 applyLanguage();
 setAppMode(store.state.appMode || 'laser', true);
+scheduleBurnStitchSnapshot();
 
 appendConsole('sys', 'BurnStitch pregatit (Mecpow X5 Pro 30W/33W & Elna eXpressive 830L). Apasa Tab pentru a ascunde/afisa panoul dreapta.');
