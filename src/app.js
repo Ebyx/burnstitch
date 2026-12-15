@@ -3580,6 +3580,12 @@ function bindAllActions() {
     if (!grbl.connected) return showToast('Conecteaza laserul USB pentru Framing.');
     const cmds = generateFrameGcode(store.state, { hull });
     if (!cmds.length) return showToast('Nu exista obiecte pe masa.');
+    if (hull) {
+      const sel = store.getSelectedObjects();
+      if (sel.length === 1) {
+        showToast(`⬠ Frame pe conturul obiectului selectat („${sel[0].name || sel[0].type}”)...`);
+      }
+    }
     await grbl.streamGcode(cmds);
   };
   $('btn-frame-box').addEventListener('click', () => runFrame(false));

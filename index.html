@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BurnStitch v1.5.0 — CAD/CAM Laser GRBL & Broderie Elna 830L</title>
+  <title>BurnStitch v1.5.1 — CAD/CAM Laser GRBL & Broderie Elna 830L</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=Bangers&family=Black+Ops+One&family=Bungee&family=Caveat:wght@700&family=Cinzel:wght@700&family=Dancing+Script:wght@700&family=Fredoka:wght@600&family=Great+Vibes&family=Lobster&family=Montserrat:wght@900&family=Oswald:wght@700&family=Pacifico&family=Playfair+Display:wght@700&family=Poiret+One&family=Rye&family=UnifrakturMaguntia&display=swap" />
@@ -16,7 +16,7 @@
       <div class="brand">
         <span class="brand-icon">✦</span>
         <span class="brand-name">BurnStitch</span>
-        <span class="brand-version" id="app-version" title="Versiune BurnStitch">v1.5.0</span>
+        <span class="brand-version" id="app-version" title="Versiune BurnStitch">v1.5.1</span>
       </div>
 
       <!-- MODE SWITCHER: Laser (Mecpow X5 Pro) <-> Embroidery (Elna eXpressive 830L) -->
@@ -506,7 +506,7 @@
 
             <div class="laser-actions secondary">
               <button id="btn-frame-box" class="btn" data-i18n="btn_frame_box">⛶ Frame (Patrat)</button>
-              <button id="btn-frame-hull" class="btn" data-i18n="btn_frame_hull">⬠ Frame (Contur)</button>
+              <button id="btn-frame-hull" class="btn" data-i18n="btn_frame_hull" title="1 obiect selectat = conturul real al acelui obiect; 0 sau 2+ selectate = conturul exterior (Convex Hull) al intregului model">⬠ Frame (Contur)</button>
             </div>
 
             <div class="frame-fire-row" title="Aprinde raza laser la putere mica (1-5%) in timpul operatiunii Frame">
@@ -680,7 +680,7 @@
 
             <div class="laser-actions secondary" style="margin-top:4px;">
               <button id="btn-move-frame-box" class="btn" data-i18n="btn_frame_box">⛶ Frame (Patrat)</button>
-              <button id="btn-move-frame-hull" class="btn" data-i18n="btn_frame_hull">⬠ Frame (Contur)</button>
+              <button id="btn-move-frame-hull" class="btn" data-i18n="btn_frame_hull" title="1 obiect selectat = conturul real al acelui obiect; 0 sau 2+ selectate = conturul exterior (Convex Hull) al intregului model">⬠ Frame (Contur)</button>
             </div>
             <div class="frame-fire-row" title="Aprinde raza laser la putere mica (1-5%) in timpul operatiunii Frame">
               <label class="chk-row"><input type="checkbox" id="chk-move-frame-fire" checked /> <span>🔥 Raza Frame</span></label>

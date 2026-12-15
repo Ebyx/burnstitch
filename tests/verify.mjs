@@ -16,6 +16,7 @@ import {
   generateFillHatch,
   optimizePathOrder,
   convexHull,
+  createPathObjectFromWorldSubpaths,
   convertObjectToEditablePath,
   smoothPolylineChaikin,
   testMarqueeSelection,
@@ -122,6 +123,20 @@ state.machine.frameFire = false;
 const frameNoFire = generateFrameGcode(state, { hull: false });
 assert.ok(!frameNoFire.some(c => c.startsWith('M3')), 'Frame with beam OFF must not emit M3');
 state.machine.frameFire = true;
+
+// Single selected concave L-shape object: Frame (Contur) must trace its EXACT 6-vertex concave path (keeping full job origin!)
+const lShape = createPathObjectFromWorldSubpaths([{
+  closed: true,
+  points: [{ x: 100, y: 50 }, { x: 140, y: 50 }, { x: 140, y: 70 }, { x: 120, y: 70 }, { x: 120, y: 100 }, { x: 100, y: 100 }],
+}], { id: 'l_concave', name: 'L-Shape', layerId: 'C02' });
+state.objects.push(lShape);
+state.editor.selectedIds = ['l_concave'];
+const frameSingleContour = generateFrameGcode(state, { hull: true });
+const singleBurnMoves = frameSingleContour.filter(c => c.startsWith('G1 X'));
+assert.equal(singleBurnMoves.length, 6, `Single selected L-shape contour frame must trace all 6 concave edges, got ${singleBurnMoves.length}`);
+assert.equal(frameSingleContour[frameSingleContour.length - 1], 'G90');
+state.editor.selectedIds = [];
+state.objects.pop();
 
 console.log('7. Verificare profil Mecpow X5 Pro 30W & Piele naturala/sintetica PU...');
 assert.equal(state.machine.bedWidth, 600);

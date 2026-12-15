@@ -400,7 +400,11 @@ export function generateGcode(state, { onlySelected = false, alignTransform = nu
 }
 
 /**
- * Generates low-power Framing G-code (Bounding Box or Rubber-Band Convex Hull).
+ * Generates low-power Framing G-code:
+ * - hull=false: Bounding Box of all active objects
+ * - hull=true with 1 selected object: exact real contour of that selected object (including curves & concave cutouts),
+ *   keeping the full project's Job Origin unchanged!
+ * - hull=true with 0 or 2+ selected objects: Rubber-Band Convex Hull of all active objects
  */
 export function generateFrameGcode(state, { hull = false } = {}) {
   const { machine, job, layers, objects } = state;
@@ -408,9 +412,15 @@ export function generateFrameGcode(state, { hull = false } = {}) {
     const l = layers[o.layerId];
     return l && l.show && (l.output || l.isTool);
   });
-  if (!active.length) return [];
+  const selSet = new Set(state.editor?.selectedIds || []);
+  const selVisible = objects.filter(o => selSet.has(o.id) && layers[o.layerId]?.show);
+  const singleSelected = (hull && selVisible.length === 1) ? selVisible[0] : null;
 
-  const bounds = getCombinedBounds(active);
+  const refObjs = active.length ? active : (singleSelected ? [singleSelected] : []);
+  if (!refObjs.length) return [];
+
+  // Always anchor Job Origin to the full active design so single-object contour frame stays 1:1 aligned!
+  const bounds = getCombinedBounds(refObjs);
   const mapPt = makeCoordMapper(bounds, machine, job);
   const sMax = Math.max(1, Number(machine.sMax) || 1000);
   const fireEnabled = machine.frameFire !== false;
@@ -418,6 +428,49 @@ export function generateFrameGcode(state, { hull = false } = {}) {
   const frameS = fireEnabled ? Math.max(1, Math.round((clampedPct / 100) * sMax)) : 0;
   const frameF = Math.max(100, Number(machine.frameSpeed) || 2000);
   const useRelative = job.startFrom === 'current';
+
+  const cmds = ['G21', useRelative ? 'G91' : 'G90', 'M5'];
+  let curX = 0, curY = 0;
+
+  const move = (p, isFire) => {
+    const dx = p.x - curX, dy = p.y - curY;
+    if (isFire) {
+      cmds.push(useRelative
+        ? `G1 X${fmt(dx)} Y${fmt(dy)} S${frameS} F${frameF}`
+        : `G1 X${fmt(p.x)} Y${fmt(p.y)} S${frameS} F${frameF}`);
+    } else {
+      cmds.push(useRelative
+        ? `G0 X${fmt(dx)} Y${fmt(dy)}`
+        : `G0 X${fmt(p.x)} Y${fmt(p.y)}`);
+    }
+    curX = p.x; curY = p.y;
+  };
+
+  if (singleSelected) {
+    const polys = getWorldPolylines(singleSelected).filter(sp => sp.points && sp.points.length >= 2);
+    if (!polys.length) return [];
+    for (const sp of polys) {
+      const mapped = sp.points.map(p => mapPt(p.x, p.y));
+      if (!useRelative || Math.hypot(mapped[0].x - curX, mapped[0].y - curY) > 1e-4) {
+        move(mapped[0], false);
+      }
+      if (frameS > 0) {
+        cmds.push(`G1 F${frameF}`);
+        cmds.push(`M3 S${frameS}`);
+      }
+      for (let i = 1; i < mapped.length; i++) move(mapped[i], frameS > 0);
+      if (sp.closed) move(mapped[0], frameS > 0);
+      cmds.push('M5');
+    }
+    cmds.push('G0');
+    if (useRelative) {
+      if (Math.hypot(curX, curY) > 1e-3) {
+        cmds.push(`G0 X${fmt(-curX)} Y${fmt(-curY)}`);
+      }
+      cmds.push('G90');
+    }
+    return cmds;
+  }
 
   let loopPts;
   if (hull) {
@@ -438,23 +491,6 @@ export function generateFrameGcode(state, { hull = false } = {}) {
   if (loopPts.length < 2) return [];
 
   const mapped = loopPts.map(p => mapPt(p.x, p.y));
-  const cmds = ['G21', useRelative ? 'G91' : 'G90', 'M5'];
-  let curX = 0, curY = 0;
-
-  const move = (p, isFire) => {
-    const dx = p.x - curX, dy = p.y - curY;
-    if (isFire) {
-      cmds.push(useRelative
-        ? `G1 X${fmt(dx)} Y${fmt(dy)} S${frameS} F${frameF}`
-        : `G1 X${fmt(p.x)} Y${fmt(p.y)} S${frameS} F${frameF}`);
-    } else {
-      cmds.push(useRelative
-        ? `G0 X${fmt(dx)} Y${fmt(dy)}`
-        : `G0 X${fmt(p.x)} Y${fmt(p.y)}`);
-    }
-    curX = p.x; curY = p.y;
-  };
-
   if (!useRelative || Math.hypot(mapped[0].x, mapped[0].y) > 1e-4) {
     move(mapped[0], false);
   }
