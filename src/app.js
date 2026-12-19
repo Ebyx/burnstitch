@@ -93,6 +93,14 @@ let activeAlignTransform = null;
 let currentTilePlan = null;
 let pendingGcodeFile = null; // { name, text }
 let loadedExternalGcode = null; // { name, text, lines, parsed }
+const wifiLaser = {
+  online: false,
+  ip: 'mks_grbl.local',
+  paused: false,
+  sendLine: async () => false,
+  sendLines: async () => false,
+  uploadAndRun: async () => false,
+};
 
 // ---------- Camera Manager ----------
 const camera = new CameraManager();
@@ -2385,9 +2393,15 @@ function updateLaserStatusUI() {
   const text = $('status-text');
 
   pill.classList.remove('connected', 'disconnected', 'alarm');
-  if (!laser.connected) {
+  const wifiOn = !laser.connected && wifiLaser.online;
+  if (!laser.connected && !wifiOn) {
     pill.classList.add('disconnected');
     text.textContent = getLang() === 'en' ? 'Connect USB' : 'Conecteaza USB';
+    $('btn-connect').textContent = t('btn_connect');
+    $('btn-connect').className = 'btn primary full';
+  } else if (wifiOn) {
+    pill.classList.add('connected');
+    text.textContent = 'Wi-Fi SD';
     $('btn-connect').textContent = t('btn_connect');
     $('btn-connect').className = 'btn primary full';
   } else if (laser.state === 'Alarm') {
@@ -2405,12 +2419,12 @@ function updateLaserStatusUI() {
   $('pos-x').textContent = laser.wpos.x.toFixed(2);
   $('pos-y').textContent = laser.wpos.y.toFixed(2);
   $('pos-z').textContent = laser.wpos.z.toFixed(2);
-  $('machine-state').textContent = laser.connected ? laser.state : t('tb_offline');
+  $('machine-state').textContent = laser.connected ? laser.state : (wifiOn ? 'Wi-Fi SD' : t('tb_offline'));
 
-  $('btn-start-job').disabled = !laser.connected || laser.streaming;
-  $('btn-pause-job').disabled = !laser.connected || !laser.streaming;
-  $('btn-pause-job').textContent = laser.paused ? t('btn_resume') : t('btn_pause');
-  $('btn-stop-job').disabled = !laser.connected;
+  $('btn-start-job').disabled = (!laser.connected && !wifiOn) || laser.streaming;
+  $('btn-pause-job').disabled = wifiOn ? false : (!laser.connected || !laser.streaming);
+  $('btn-pause-job').textContent = (wifiOn ? wifiLaser.paused : laser.paused) ? t('btn_resume') : t('btn_pause');
+  $('btn-stop-job').disabled = !laser.connected && !wifiOn;
 
   const btnStopLayer = $('btn-stop-after-layer');
   if (btnStopLayer) {
@@ -3404,8 +3418,8 @@ function bindAllActions() {
   // Move PHYSICAL laser head to the exact Preview point!
   $('prev-move-here')?.addEventListener('click', async () => {
     if (simulator.simMode !== 'laser') return;
-    if (!grbl.connected) {
-      showToast('Conecteaza laserul USB mai intai pentru a deplasa capul fizic.', 3500);
+    if (!grbl.connected && !wifiLaser.online) {
+      showToast('Conecteaza laserul (USB sau Wi-Fi SD) mai intai pentru a deplasa capul fizic.', 3500);
       return;
     }
     if (grbl.streaming) {
@@ -3416,7 +3430,12 @@ function bindAllActions() {
     const targetX = pt.relative ? (previewOriginWpos.x + pt.x) : pt.x;
     const targetY = pt.relative ? (previewOriginWpos.y + pt.y) : pt.y;
     const feed = Number($('jog-speed')?.value || $('laser-jog-speed')?.value) || 3000;
-    await grbl.sendRaw(`M5\nG90\nG0 X${targetX.toFixed(3)} Y${targetY.toFixed(3)} F${Math.round(feed)}\n`);
+    const moveLines = ['M5', 'G90', `G0 X${targetX.toFixed(3)} Y${targetY.toFixed(3)} F${Math.round(feed)}`];
+    if (grbl.connected) {
+      await grbl.sendRaw(moveLines.join('\n') + '\n');
+    } else {
+      await wifiLaser.sendLines(moveLines);
+    }
     showToast(`📍 Cap laser deplasat la X${targetX.toFixed(1)} Y${targetY.toFixed(1)} mm (punctul din preview).`, 3500);
   });
 
@@ -3803,9 +3822,14 @@ function bindAllActions() {
   });
 
   $('btn-start-job').addEventListener('click', async () => {
-    if (!grbl.connected) return showToast('Conecteaza laserul prin USB mai intai.');
+    if (!grbl.connected && !wifiLaser.online) return showToast('Conecteaza laserul (USB sau Wi-Fi SD) mai intai.');
     const res = generateGcode(store.state, { alignTransform: activeAlignTransform });
     if (!res.lines.length) return showToast('Nu exista obiecte active pentru gravare/taiere.');
+    if (!grbl.connected && wifiLaser.online) {
+      if (!confirm('Trimiti G-code-ul pe cardul SD prin Wi-Fi si PORNESTI gravarea imediat?')) return;
+      await wifiLaser.uploadAndRun(res.gcode, store.state.projectName || 'burnstitch_job');
+      return;
+    }
     try {
       await grbl.streamGcode(res.lines);
     } catch (err) {
@@ -3813,12 +3837,28 @@ function bindAllActions() {
     }
   });
 
-  $('btn-pause-job').addEventListener('click', () => {
+  $('btn-pause-job').addEventListener('click', async () => {
+    if (!grbl.connected && wifiLaser.online) {
+      wifiLaser.paused = !wifiLaser.paused;
+      await wifiLaser.sendLine(wifiLaser.paused ? '!' : '~');
+      updateLaserStatusUI();
+      showToast(wifiLaser.paused ? '⏸ Pauza trimisa prin Wi-Fi.' : '▶ Continuare trimisa prin Wi-Fi.');
+      return;
+    }
     if (grbl.paused) grbl.resumeStream();
     else grbl.pauseStream();
   });
 
-  $('btn-stop-job').addEventListener('click', () => grbl.stopStream());
+  $('btn-stop-job').addEventListener('click', async () => {
+    if (!grbl.connected && wifiLaser.online) {
+      wifiLaser.paused = false;
+      await wifiLaser.sendLine('\x18');
+      updateLaserStatusUI();
+      showToast('⏹ STOP de urgenta trimis prin Wi-Fi.');
+      return;
+    }
+    grbl.stopStream();
+  });
   $('btn-stop-after-layer')?.addEventListener('click', () => {
     if (!grbl.streaming) return;
     const armed = grbl.setStopAfterLayer(!grbl.stopAfterLayer);
@@ -3828,7 +3868,7 @@ function bindAllActions() {
   });
 
   const runFrame = async (hull) => {
-    if (!grbl.connected) return showToast('Conecteaza laserul USB pentru Framing.');
+    if (!grbl.connected && !wifiLaser.online) return showToast('Conecteaza laserul (USB sau Wi-Fi SD) pentru Framing.');
     const cmds = generateFrameGcode(store.state, { hull });
     if (!cmds.length) return showToast('Nu exista obiecte pe masa.');
     if (hull) {
@@ -3836,6 +3876,10 @@ function bindAllActions() {
       if (sel.length === 1) {
         showToast(`⬠ Frame pe conturul obiectului selectat („${sel[0].name || sel[0].type}”)...`);
       }
+    }
+    if (!grbl.connected && wifiLaser.online) {
+      await wifiLaser.uploadAndRun(cmds.join('\n') + '\n', '_frame');
+      return;
     }
     await grbl.streamGcode(cmds);
   };
@@ -3912,14 +3956,18 @@ function bindAllActions() {
       : `Origine salvata (Set Origin): X${x.toFixed(1)} Y${y.toFixed(1)} mm.`);
   };
 
-  const doGoToUserOrigin = () => {
-    if (!grbl.connected) {
+  const doGoToUserOrigin = async () => {
+    if (!grbl.connected && !wifiLaser.online) {
       showToast(getLang() === 'en' ? 'Laser is not connected.' : 'Laserul nu este conectat.');
       return;
     }
     const uo = store.state.job.userOrigin || { x: 0, y: 0 };
     const feed = Number($('jog-speed').value) || 3000;
-    grbl.goToAbs(uo.x, uo.y, feed);
+    if (grbl.connected) {
+      grbl.goToAbs(uo.x, uo.y, feed);
+    } else {
+      await wifiLaser.sendLines(['G90', `G0 X${uo.x.toFixed(3)} Y${uo.y.toFixed(3)} F${Math.round(feed)}`]);
+    }
     showToast(`Mergi la Origine -> X${uo.x.toFixed(1)} Y${uo.y.toFixed(1)} mm`);
   };
 
@@ -4006,22 +4054,34 @@ function bindAllActions() {
   $('laser-jog-speed')?.addEventListener('change', () => syncJogParams('laser'));
 
   document.querySelectorAll('[data-jog]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      if (!grbl.connected) return showToast('Laserul nu este conectat.');
+    btn.addEventListener('click', async () => {
+      if (!grbl.connected && !wifiLaser.online) return showToast('Laserul nu este conectat (USB sau Wi-Fi).');
       const [sx, sy] = btn.dataset.jog.split(',').map(Number);
       const step = Number($('jog-step')?.value || $('laser-jog-step')?.value) || 10;
       const feed = Number($('jog-speed')?.value || $('laser-jog-speed')?.value) || 3000;
-      grbl.jog(sx * step, sy * step, feed);
+      if (grbl.connected) {
+        grbl.jog(sx * step, sy * step, feed);
+      } else {
+        await wifiLaser.sendLine(`$J=G91 G21 X${(sx * step).toFixed(3)} Y${(sy * step).toFixed(3)} F${Math.round(feed)}`);
+      }
     });
   });
 
-  const doHomeLaser = () => {
-    if (!grbl.connected) return showToast('Laserul nu este conectat.');
-    grbl.home();
+  const doHomeLaser = async () => {
+    if (!grbl.connected && !wifiLaser.online) return showToast('Laserul nu este conectat (USB sau Wi-Fi).');
+    if (grbl.connected) grbl.home();
+    else {
+      await wifiLaser.sendLine('$H');
+      showToast('🏠 Home ($H) trimis prin Wi-Fi.');
+    }
   };
-  const doUnlockLaser = () => {
-    if (!grbl.connected) return showToast('Laserul nu este conectat.');
-    grbl.unlock();
+  const doUnlockLaser = async () => {
+    if (!grbl.connected && !wifiLaser.online) return showToast('Laserul nu este conectat (USB sau Wi-Fi).');
+    if (grbl.connected) grbl.unlock();
+    else {
+      await wifiLaser.sendLine('$X');
+      showToast('🔓 Unlock ($X) trimis prin Wi-Fi.');
+    }
   };
   $('btn-home').addEventListener('click', doHomeLaser);
   $('btn-laser-home')?.addEventListener('click', doHomeLaser);
@@ -4032,10 +4092,15 @@ function bindAllActions() {
   $('btn-go-origin').addEventListener('click', doGoToUserOrigin);
 
   const toggleFireLaser = async () => {
-    if (!grbl.connected) return showToast('Laserul nu este conectat.');
+    if (!grbl.connected && !wifiLaser.online) return showToast('Laserul nu este conectat (USB sau Wi-Fi).');
     const next = !store.state.laser.firing;
     const pwr = Math.min(5, Math.max(0.1, Number($('fire-power')?.value) || Number(store.state.machine.framePower) || 2.0));
-    await grbl.fireLaser(next, pwr, store.state.machine.sMax);
+    if (grbl.connected) {
+      await grbl.fireLaser(next, pwr, store.state.machine.sMax);
+    } else {
+      const sVal = Math.max(1, Math.round((pwr / 100) * (store.state.machine.sMax || 1000)));
+      await wifiLaser.sendLines(next ? ['G1 F100', `M3 S${sVal}`] : ['M5']);
+    }
     store.state.laser.firing = next;
     $('btn-fire-laser').textContent = next ? t('btn_fire_stop') : t('btn_fire');
     $('btn-fire-laser').className = next ? 'btn danger full' : 'btn warning full';
@@ -4051,14 +4116,16 @@ function bindAllActions() {
   // Console
   const cmdHistory = [];
   let histIdx = -1;
-  $('console-form').addEventListener('submit', (e) => {
+  $('console-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const inp = $('console-input');
     const cmd = inp.value.trim();
     if (!cmd) return;
     cmdHistory.push(cmd);
     histIdx = cmdHistory.length;
-    grbl.sendLine(cmd);
+    if (grbl.connected) grbl.sendLine(cmd);
+    else if (wifiLaser.online) await wifiLaser.sendLine(cmd);
+    else showToast('Laserul nu este conectat (USB sau Wi-Fi).');
     inp.value = '';
   });
   $('console-input').addEventListener('keydown', (e) => {
@@ -4071,7 +4138,11 @@ function bindAllActions() {
     }
   });
   document.querySelectorAll('[data-cmd]').forEach(btn => {
-    btn.addEventListener('click', () => grbl.sendLine(btn.dataset.cmd));
+    btn.addEventListener('click', async () => {
+      if (grbl.connected) grbl.sendLine(btn.dataset.cmd);
+      else if (wifiLaser.online) await wifiLaser.sendLine(btn.dataset.cmd);
+      else showToast('Laserul nu este conectat (USB sau Wi-Fi).');
+    });
   });
   $('btn-soft-reset').addEventListener('click', () => grbl.stopStream());
   $('btn-clear-console').addEventListener('click', () => { $('console-log').innerHTML = ''; });
@@ -4666,9 +4737,18 @@ function bindWifiSdControls() {
   ipInput.addEventListener('change', getIp);
 
   const setWifiStatus = (text, cls = '') => {
-    if (!statusEl) return;
-    statusEl.textContent = text;
-    statusEl.className = 'wifi-sd-status' + (cls ? ` ${cls}` : '');
+    if (statusEl) {
+      statusEl.textContent = text;
+      statusEl.className = 'wifi-sd-status' + (cls ? ` ${cls}` : '');
+    }
+    if (cls === 'online') {
+      wifiLaser.online = true;
+      wifiLaser.ip = getIp() || 'mks_grbl.local';
+      updateLaserStatusUI();
+    } else if (cls === 'error') {
+      wifiLaser.online = false;
+      updateLaserStatusUI();
+    }
   };
 
   const callWifiApi = async (endpoint, payload) => {
@@ -4687,6 +4767,71 @@ function bindWifiSdControls() {
     if (!data.ok && data.error) throw new Error(data.error);
     return data;
   };
+
+  wifiLaser.sendLine = async (cmd) => {
+    const ip = getIp() || 'mks_grbl.local';
+    try {
+      const res = await callWifiApi('command', { ip, cmd });
+      setWifiStatus('Online', 'online');
+      appendConsole('tx', `[Wi-Fi ${ip}] ${cmd}`);
+      if (res.response) appendConsole('rx', `[Wi-Fi] ${res.response}`);
+      return true;
+    } catch (err) {
+      setWifiStatus('Offline', 'error');
+      showToast(`Wi-Fi eroare: ${err.message}`, 4000);
+      return false;
+    }
+  };
+
+  wifiLaser.sendLines = async (lines) => {
+    for (const line of lines) {
+      const ok = await wifiLaser.sendLine(line);
+      if (!ok) return false;
+      await new Promise(r => setTimeout(r, 60));
+    }
+    return true;
+  };
+
+  wifiLaser.uploadAndRun = async (gcode, fileName = 'burnstitch_job') => {
+    const ip = getIp() || 'mks_grbl.local';
+    setWifiStatus('Urcare & Start...', '');
+    showToast(`📤 Se incarca /${fileName} pe SD (${ip})...`, 3500);
+    try {
+      const res = await callWifiApi('upload', { ip, fileName, gcode, autoStart: true });
+      if (!res.uploaded) {
+        setWifiStatus('Eroare SD', 'error');
+        showToast(`Eroare upload SD: ${res.response || 'verifica cardul microSD.'}`, 5000);
+        return false;
+      }
+      setWifiStatus('Online', 'online');
+      const kb = (res.bytes / 1024).toFixed(1);
+      appendConsole('sys', `Wi-Fi SD: incarcat /${res.fileName} (${kb} KB)${res.started ? ' -> PORNIT DE PE SD!' : ''}`);
+      showToast(res.started
+        ? `🚀 Pornit pe laser prin Wi-Fi SD (/${res.fileName}, ${kb} KB)!`
+        : `📤 Incarcat /${res.fileName} (${kb} KB) pe SD.`, 4500);
+      return true;
+    } catch (err) {
+      setWifiStatus('Offline', 'error');
+      showToast(err.message, 4500);
+      return false;
+    }
+  };
+
+  // Auto-probe laser on Wi-Fi quietly on startup so all buttons work immediately without USB!
+  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+    setTimeout(async () => {
+      if (grbl.connected) return;
+      const ip = getIp();
+      if (!ip) return;
+      try {
+        const res = await callWifiApi('test', { ip });
+        if (res.ok || res.reachable) {
+          setWifiStatus('Online', 'online');
+          appendConsole('sys', `📶 Laser Mecpow detectat automat pe Wi-Fi (${res.ip || ip}) — toate comenzile (Home, Jog, Frame, Start) merg fara cablu!`);
+        }
+      } catch { /* silent on startup */ }
+    }, 800);
+  }
 
   $('btn-wifi-test')?.addEventListener('click', async () => {
     const ip = getIp();
