@@ -417,7 +417,7 @@ const server = http.createServer((req, res) => {
       const cleaned = String(raw || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
       if (!cleaned) throw new Error('Introdu adresa IP a laserului (ex. 192.168.1.150).');
       const [host, portStr] = cleaned.split(':');
-      if (!/^[a-zA-Z0-9.-]+$/.test(host)) throw new Error('Adresa IP / hostname invalida.');
+      if (!/^[a-zA-Z0-9._-]+$/.test(host)) throw new Error('Adresa IP / hostname invalida.');
       const port = portStr ? Math.max(1, Math.min(65535, Number(portStr) || 80)) : 80;
       return { host, port };
     };

@@ -4650,6 +4650,9 @@ function bindWifiSdControls() {
     if (savedIp) {
       ipInput.value = savedIp;
       if (statusEl) statusEl.textContent = savedIp;
+    } else {
+      ipInput.value = 'mks_grbl.local';
+      if (statusEl) statusEl.textContent = 'mks_grbl.local';
     }
   } catch { /* ignore */ }
 
