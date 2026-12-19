@@ -1,5 +1,5 @@
 // Central state management for BurnStitch
-export const APP_VERSION = 'v1.7.0';
+export const APP_VERSION = 'v1.8.0';
 
 export const LAYER_PALETTE = [
   { id: 'C00', name: 'C00 Negru',    color: '#e6edf3', defaultMode: 'line', speed: 600,  power: 80 },

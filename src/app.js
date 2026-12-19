@@ -4637,6 +4637,202 @@ store.subscribe((state, event) => {
   cad.render();
 });
 
+// ---------- Wi-Fi SD Card Module (Mecpow X5 Pro / MKS DLC32 ESP3D) ----------
+function bindWifiSdControls() {
+  const WIFI_IP_KEY = 'burnstitch_wifi_ip_v1';
+  const ipInput = $('wifi-sd-ip');
+  const statusEl = $('wifi-sd-status');
+  const filesEl = $('wifi-sd-files');
+  if (!ipInput) return;
+
+  try {
+    const savedIp = localStorage.getItem(WIFI_IP_KEY);
+    if (savedIp) {
+      ipInput.value = savedIp;
+      if (statusEl) statusEl.textContent = savedIp;
+    }
+  } catch { /* ignore */ }
+
+  const getIp = () => {
+    const v = (ipInput.value || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    if (v) {
+      try { localStorage.setItem(WIFI_IP_KEY, v); } catch { /* ignore */ }
+    }
+    return v;
+  };
+  ipInput.addEventListener('change', getIp);
+
+  const setWifiStatus = (text, cls = '') => {
+    if (!statusEl) return;
+    statusEl.textContent = text;
+    statusEl.className = 'wifi-sd-status' + (cls ? ` ${cls}` : '');
+  };
+
+  const callWifiApi = async (endpoint, payload) => {
+    if (location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+      throw new Error('Conexiunea Wi-Fi SD necesita serverul local BurnStitch (http://localhost:8765).');
+    }
+    const resp = await fetch(`/api/wifi-sd/${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (resp.status === 404) {
+      throw new Error('Serverul local trebuie repornit o singura data (start.bat) dupa terminarea gravarii curente pentru a activa Wi-Fi SD.');
+    }
+    const data = await resp.json();
+    if (!data.ok && data.error) throw new Error(data.error);
+    return data;
+  };
+
+  $('btn-wifi-test')?.addEventListener('click', async () => {
+    const ip = getIp();
+    if (!ip) return showToast('Introdu adresa IP a laserului (ex. 192.168.1.150).');
+    setWifiStatus('Testare...', '');
+    try {
+      const res = await callWifiApi('test', { ip });
+      if (res.ok || res.reachable) {
+        setWifiStatus('Online', 'online');
+        appendConsole('sys', `Wi-Fi SD conectat la ${res.ip || ip}${res.response ? `: ${res.response}` : ''}`);
+        showToast(`📶 Laser Mecpow gasit pe Wi-Fi (${res.ip || ip})!`, 3500);
+      } else {
+        setWifiStatus('Offline', 'error');
+        showToast(`Nu raspunde la ${ip}. Verifica daca laserul e pornit si pe acelasi Wi-Fi.`, 4000);
+      }
+    } catch (err) {
+      setWifiStatus('Eroare', 'error');
+      showToast(err.message, 5000);
+    }
+  });
+
+  $('btn-wifi-webui')?.addEventListener('click', () => {
+    const ip = getIp();
+    if (!ip) return showToast('Introdu adresa IP a laserului mai intai.');
+    window.open(`http://${ip}`, '_blank', 'noopener');
+  });
+
+  const doWifiUpload = async (autoStart) => {
+    const ip = getIp();
+    if (!ip) return showToast('Introdu adresa IP a laserului mai intai.');
+    const result = generateGcode(store.state, { alignTransform: activeAlignTransform });
+    const gcode = result?.gcode || loadedExternalGcode?.text || '';
+    if (!gcode.trim()) return showToast('Nu exista trasee active de trimis pe cardul SD.');
+
+    const fileName = (store.state.projectName || 'burnstitch_job');
+    setWifiStatus(autoStart ? 'Urcare & Start...' : 'Urcare SD...', '');
+    showToast(`📤 Se incarca pe cardul SD al laserului (${ip})...`, 4000);
+    try {
+      const res = await callWifiApi('upload', { ip, fileName, gcode, autoStart });
+      if (!res.uploaded) {
+        setWifiStatus('Eroare SD', 'error');
+        return showToast(`Eroare upload SD: ${res.response || 'verifica daca exista card microSD in laser.'}`, 5000);
+      }
+      setWifiStatus('Online', 'online');
+      const kb = (res.bytes / 1024).toFixed(1);
+      appendConsole('sys', `Wi-Fi SD: incarcat /${res.fileName} (${kb} KB)${res.started ? ' -> PORNIT DE PE SD!' : ''}`);
+      if (autoStart) {
+        showToast(res.started
+          ? `🚀 Incarcat /${res.fileName} (${kb} KB) si PORNIT de pe SD! Poti inchide laptopul.`
+          : `📤 Incarcat /${res.fileName} (${kb} KB), dar pornirea automata nu a confirmat (${res.response || 'verifica starea laserului'}).`, 6000);
+      } else {
+        showToast(`✅ Incarcat pe cardul SD: /${res.fileName} (${kb} KB).`, 4500);
+      }
+    } catch (err) {
+      setWifiStatus('Eroare', 'error');
+      showToast(err.message, 5000);
+    }
+  };
+
+  $('btn-wifi-upload')?.addEventListener('click', () => doWifiUpload(false));
+  $('btn-wifi-upload-run')?.addEventListener('click', () => {
+    if (!confirm('Sigur vrei sa urci G-code-ul pe cardul SD si sa PORNESTI laserul imediat? Asigura-te ca materialul este pozitionat si ochelarii de protectie sunt pusi.')) return;
+    doWifiUpload(true);
+  });
+
+  const sendWifiCmd = async (cmd, label) => {
+    const ip = getIp();
+    if (!ip) return showToast('Introdu adresa IP a laserului mai intai.');
+    try {
+      const res = await callWifiApi('command', { ip, cmd });
+      setWifiStatus('Online', 'online');
+      appendConsole('tx', `[Wi-Fi ${ip}] ${cmd}`);
+      if (res.response) appendConsole('rx', `[Wi-Fi] ${res.response}`);
+      showToast(`📶 ${label} trimis prin Wi-Fi.`);
+    } catch (err) {
+      setWifiStatus('Eroare', 'error');
+      showToast(err.message, 4500);
+    }
+  };
+
+  $('btn-wifi-home')?.addEventListener('click', () => sendWifiCmd('$H', 'Home ($H)'));
+  $('btn-wifi-pause')?.addEventListener('click', () => sendWifiCmd('!', 'Pauza'));
+  $('btn-wifi-resume')?.addEventListener('click', () => sendWifiCmd('~', 'Continuare'));
+  $('btn-wifi-stop')?.addEventListener('click', () => sendWifiCmd('\x18', 'STOP de urgenta'));
+
+  const refreshSdList = async () => {
+    const ip = getIp();
+    if (!ip) return showToast('Introdu adresa IP a laserului mai intai.');
+    try {
+      const res = await callWifiApi('list', { ip });
+      setWifiStatus('Online', 'online');
+      if (!filesEl) return;
+      filesEl.classList.remove('hidden');
+      filesEl.innerHTML = '';
+      if (!res.files || !res.files.length) {
+        filesEl.innerHTML = '<div style="font-size:10.5px;color:var(--text-dim);padding:4px;">Cardul SD este gol sau neintrodus.</div>';
+        return;
+      }
+      for (const f of res.files) {
+        const row = document.createElement('div');
+        row.className = 'wifi-sd-file-row';
+        row.innerHTML = `
+          <span class="wifi-sd-file-name" title="${f.name}">${f.name}</span>
+          <span class="wifi-sd-file-size">${f.size || ''}</span>
+          <button type="button" class="mini-btn" data-sd-run="${f.name}" title="Porneste ${f.name} de pe SD">▶</button>
+          <button type="button" class="mini-btn danger-mini" data-sd-del="${f.name}" title="Sterge ${f.name} de pe SD">🗑</button>
+        `;
+        row.querySelector('[data-sd-run]')?.addEventListener('click', () => {
+          if (!confirm(`Pornesti gravarea fisierului /${f.name} de pe cardul SD?`)) return;
+          sendWifiCmd(`$SD/Run=/${f.name}`, `Start SD /${f.name}`);
+        });
+        row.querySelector('[data-sd-del]')?.addEventListener('click', async () => {
+          if (!confirm(`Stergi fisierul /${f.name} de pe cardul SD?`)) return;
+          await sendWifiCmd(`$SD/Delete=/${f.name}`, `Sters /${f.name}`);
+          refreshSdList();
+        });
+        filesEl.appendChild(row);
+      }
+    } catch (err) {
+      setWifiStatus('Eroare', 'error');
+      showToast(err.message, 4500);
+    }
+  };
+  $('btn-wifi-list')?.addEventListener('click', refreshSdList);
+
+  // One-time Wi-Fi credential setup over active USB connection (safe: blocked while streaming!)
+  $('btn-wifi-setup-usb')?.addEventListener('click', async () => {
+    if (!grbl.connected) {
+      return showToast('Conecteaza laserul prin cablu USB o singura data pentru a-i seta reteaua Wi-Fi.', 4500);
+    }
+    if (grbl.streaming) {
+      return showToast('⚠️ Asteapta sa se termine gravarea curenta inainte de a configura Wi-Fi-ul!', 4500);
+    }
+    const ssid = prompt('Numele retelei Wi-Fi (2.4 GHz, fara 5GHz):');
+    if (!ssid || !ssid.trim()) return;
+    const pass = prompt(`Parola pentru reteaua Wi-Fi "${ssid.trim()}":`);
+    if (pass === null) return;
+    try {
+      await grbl.sendCommand(`[ESP100]${ssid.trim()}`);
+      await grbl.sendCommand(`[ESP101]${pass}`);
+      await grbl.sendCommand('[ESP115]ON');
+      await grbl.sendCommand('[ESP111]');
+      showToast('📶 Datele Wi-Fi au fost trimise! Reporneste laserul si verifica IP-ul in tabul Log ([ESP111]).', 6500);
+    } catch (err) {
+      showToast(`Eroare configurare Wi-Fi: ${err.message}`, 4500);
+    }
+  });
+}
+
 loadUiLayout();
 bindLayoutControls();
 bindLayerEditor();
@@ -4646,6 +4842,7 @@ bindPropertiesBar();
 bindPrintCut();
 bindCameraControls();
 bindAllActions();
+bindWifiSdControls();
 renderMaterialsList();
 loadStarterDemo();
 renderPalette();

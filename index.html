@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BurnStitch v1.7.0 — CAD/CAM Laser GRBL & Broderie Elna 830L</title>
+  <title>BurnStitch v1.8.0 — CAD/CAM Laser GRBL & Broderie Elna 830L</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=Bangers&family=Black+Ops+One&family=Bungee&family=Caveat:wght@700&family=Cinzel:wght@700&family=Dancing+Script:wght@700&family=Fredoka:wght@600&family=Great+Vibes&family=Lobster&family=Montserrat:wght@900&family=Oswald:wght@700&family=Pacifico&family=Playfair+Display:wght@700&family=Poiret+One&family=Rye&family=UnifrakturMaguntia&display=swap" />
@@ -16,7 +16,7 @@
       <div class="brand">
         <span class="brand-icon">✦</span>
         <span class="brand-name">BurnStitch</span>
-        <span class="brand-version" id="app-version" title="Versiune BurnStitch">v1.7.0</span>
+        <span class="brand-version" id="app-version" title="Versiune BurnStitch">v1.8.0</span>
       </div>
 
       <!-- MODE SWITCHER: Laser (Mecpow X5 Pro) <-> Embroidery (Elna eXpressive 830L) -->
@@ -493,6 +493,34 @@
               <button id="btn-connect" class="btn primary full" data-i18n="btn_connect">🔌 Conecteaza Laser USB (GRBL)</button>
               <div id="usb-hint" class="usb-hint">Chrome/Edge • 115200 baud • Porneste laserul si alege portul COM (CH340)</div>
             </div>
+
+            <!-- WI-FI SD CARD (Mecpow X5 Pro / MKS DLC32 ESP3D) -->
+            <details class="wifi-sd-box" id="wifi-sd-box">
+              <summary class="wifi-sd-summary">
+                <span>📶 Wi-Fi SD (Mecpow fara cablu)</span>
+                <span id="wifi-sd-status" class="wifi-sd-status">Neconfigurat</span>
+              </summary>
+              <div class="wifi-sd-body">
+                <div class="wifi-sd-ip-row">
+                  <input type="text" id="wifi-sd-ip" placeholder="IP Laser (ex. 192.168.1.150)" title="Adresa IP a laserului Mecpow X5 Pro pe Wi-Fi 2.4GHz" />
+                  <button type="button" id="btn-wifi-test" class="mini-btn" title="Testeaza conexiunea Wi-Fi cu laserul">🔍 Test</button>
+                  <button type="button" id="btn-wifi-webui" class="mini-btn" title="Deschide interfata web a laserului (WebUI)">🌐</button>
+                </div>
+                <div class="wifi-sd-actions">
+                  <button type="button" id="btn-wifi-upload" class="btn" title="Genereaza G-code si il urca pe cardul SD al laserului prin Wi-Fi">📤 Urca pe SD</button>
+                  <button type="button" id="btn-wifi-upload-run" class="btn success" title="Urca G-code pe cardul SD al laserului si porneste gravarea direct de pe SD (fara cablu)">🚀 Urca &amp; Porneste</button>
+                </div>
+                <div class="wifi-sd-ctrl-row">
+                  <button type="button" id="btn-wifi-home" class="mini-btn" title="Home ($H) prin Wi-Fi">🏠 Home</button>
+                  <button type="button" id="btn-wifi-pause" class="mini-btn" title="Pauza (!) prin Wi-Fi">⏸</button>
+                  <button type="button" id="btn-wifi-resume" class="mini-btn" title="Continua (~) prin Wi-Fi">▶</button>
+                  <button type="button" id="btn-wifi-stop" class="mini-btn danger-mini" title="STOP de urgenta (Reset) prin Wi-Fi">⏹ STOP</button>
+                  <button type="button" id="btn-wifi-list" class="mini-btn" title="Afiseaza fisierele de pe cardul SD">📂 SD</button>
+                </div>
+                <div id="wifi-sd-files" class="wifi-sd-files hidden"></div>
+                <button type="button" id="btn-wifi-setup-usb" class="btn full wifi-setup-btn" title="Configureaza Wi-Fi-ul laserului o singura data folosind conexiunea USB activa (doar cand laserul e in Idle)">⚙️ Configureaza Wi-Fi laser (prin USB)</button>
+              </div>
+            </details>
 
             <div class="pos-readout">
               <div><span>X:</span> <strong id="pos-x">0.00</strong></div>

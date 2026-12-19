@@ -388,7 +388,194 @@ const server = http.createServer((req, res) => {
   if (req.method === 'GET' && urlPath === '/api/local-capabilities') {
     const exe = findEmbroideryEditorExe();
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
-    res.end(JSON.stringify({ localServer: true, embroideryEditorFound: !!exe, embroideryEditorPath: exe }));
+    res.end(JSON.stringify({ localServer: true, wifiSdProxy: true, embroideryEditorFound: !!exe, embroideryEditorPath: exe }));
+    return;
+  }
+
+  // ---------- Mecpow X5 Pro / MKS DLC32 (ESP3D) Wi-Fi SD Card Proxy ----------
+  if (req.method === 'POST' && urlPath.startsWith('/api/wifi-sd/')) {
+    const normalizeLaserHost = (raw) => {
+      const cleaned = String(raw || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+      if (!cleaned) throw new Error('Introdu adresa IP a laserului (ex. 192.168.1.150).');
+      const [host, portStr] = cleaned.split(':');
+      if (!/^[a-zA-Z0-9.-]+$/.test(host)) throw new Error('Adresa IP / hostname invalida.');
+      const port = portStr ? Math.max(1, Math.min(65535, Number(portStr) || 80)) : 80;
+      return { host, port };
+    };
+
+    const sanitizeSdName = (raw) => {
+      const base = String(raw || 'job')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/\.(nc|gcode|gc)$/i, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_|_$/g, '')
+        .slice(0, 24) || 'job';
+      return `${base}.nc`;
+    };
+
+    const wifiHttp = ({ host, port, method = 'GET', reqPath = '/', headers = {}, bodyBuf = null, timeoutMs = 6000 }) =>
+      new Promise((resolve, reject) => {
+        const reqOut = http.request({ host, port, method, path: reqPath, headers, timeout: timeoutMs }, (resp) => {
+          const bufs = [];
+          resp.on('data', c => bufs.push(c));
+          resp.on('end', () => {
+            resolve({
+              status: resp.statusCode || 0,
+              text: Buffer.concat(bufs).toString('utf8'),
+            });
+          });
+        });
+        reqOut.on('timeout', () => { reqOut.destroy(new Error(`Timeout conectare laser (${host}:${port}).`)); });
+        reqOut.on('error', reject);
+        if (bodyBuf) reqOut.write(bodyBuf);
+        reqOut.end();
+      });
+
+    const uploadMultipartToEsp3d = async ({ host, port, fileName, contentStr, fieldName = 'myfiles' }) => {
+      const boundary = '----BurnStitchSD' + Date.now().toString(16);
+      const parts = [
+        `--${boundary}\r\nContent-Disposition: form-data; name="path"\r\n\r\n/\r\n`,
+        `--${boundary}\r\nContent-Disposition: form-data; name="${fieldName}"; filename="/${fileName}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+      ];
+      const headBuf = Buffer.from(parts.join(''), 'utf8');
+      const fileBuf = Buffer.from(contentStr, 'utf8');
+      const tailBuf = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+      const bodyBuf = Buffer.concat([headBuf, fileBuf, tailBuf]);
+      return wifiHttp({
+        host,
+        port,
+        method: 'POST',
+        reqPath: '/upload',
+        headers: {
+          'Content-Type': `multipart/form-data; boundary=${boundary}`,
+          'Content-Length': bodyBuf.length,
+        },
+        bodyBuf,
+        timeoutMs: 30000,
+      });
+    };
+
+    const chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', async () => {
+      try {
+        const data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        const { host, port } = normalizeLaserHost(data.ip);
+
+        if (urlPath === '/api/wifi-sd/test') {
+          let r;
+          try {
+            r = await wifiHttp({ host, port, reqPath: '/command?plain=' + encodeURIComponent('[ESP200]'), timeoutMs: 4500 });
+          } catch (err) {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, reachable: false, error: err.message }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({
+            ok: r.status >= 200 && r.status < 400,
+            reachable: r.status >= 200 && r.status < 500,
+            status: r.status,
+            response: (r.text || '').trim().slice(0, 300),
+            ip: port === 80 ? host : `${host}:${port}`,
+          }));
+          return;
+        }
+
+        if (urlPath === '/api/wifi-sd/command') {
+          const cmd = String(data.cmd || '').trim();
+          if (!cmd) throw new Error('Comanda goala.');
+          const r = await wifiHttp({ host, port, reqPath: '/command?plain=' + encodeURIComponent(cmd), timeoutMs: 6000 });
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({
+            ok: r.status >= 200 && r.status < 400,
+            status: r.status,
+            response: (r.text || '').trim(),
+          }));
+          return;
+        }
+
+        if (urlPath === '/api/wifi-sd/list') {
+          let files = [];
+          try {
+            const r = await wifiHttp({ host, port, reqPath: '/upload?path=/', timeoutMs: 6000 });
+            if (r.status >= 200 && r.status < 400) {
+              try {
+                const parsed = JSON.parse(r.text);
+                if (Array.isArray(parsed?.files)) {
+                  files = parsed.files
+                    .filter(f => f && f.name && String(f.size) !== '-1')
+                    .map(f => ({ name: String(f.name).replace(/^\/+/, ''), size: String(f.size || '') }));
+                }
+              } catch { /* fallback below */ }
+            }
+          } catch { /* fallback below */ }
+
+          if (!files.length) {
+            const r2 = await wifiHttp({ host, port, reqPath: '/command?plain=' + encodeURIComponent('$SD/List'), timeoutMs: 6000 });
+            const lines = (r2.text || '').split(/\r?\n/);
+            for (const line of lines) {
+              const m = line.match(/\[FILE:\s*\/?([^|\]]+)(?:\|SIZE:([^\]]+))?\]/i);
+              if (m) files.push({ name: m[1].trim(), size: (m[2] || '').trim() });
+            }
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, files }));
+          return;
+        }
+
+        if (urlPath === '/api/wifi-sd/upload') {
+          const gcode = String(data.gcode || '');
+          if (!gcode.trim()) throw new Error('Nu exista G-code de trimis pe cardul SD.');
+          const fileName = sanitizeSdName(data.fileName || 'burnstitch_job');
+          let up = await uploadMultipartToEsp3d({ host, port, fileName, contentStr: gcode, fieldName: 'myfiles' });
+          if (up.status < 200 || up.status >= 400) {
+            up = await uploadMultipartToEsp3d({ host, port, fileName, contentStr: gcode, fieldName: 'data' });
+          }
+          const uploaded = up.status >= 200 && up.status < 400;
+          let started = false;
+          let startResp = '';
+          if (uploaded && data.autoStart) {
+            const rRun = await wifiHttp({
+              host,
+              port,
+              reqPath: '/command?plain=' + encodeURIComponent(`$SD/Run=/${fileName}`),
+              timeoutMs: 6000,
+            });
+            startResp = (rRun.text || '').trim();
+            if (rRun.status >= 200 && rRun.status < 400 && !/error/i.test(startResp)) {
+              started = true;
+            } else {
+              const rRun2 = await wifiHttp({
+                host,
+                port,
+                reqPath: '/command?plain=' + encodeURIComponent(`[ESP220]/${fileName}`),
+                timeoutMs: 6000,
+              });
+              startResp = (rRun2.text || '').trim();
+              started = rRun2.status >= 200 && rRun2.status < 400;
+            }
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({
+            ok: uploaded,
+            uploaded,
+            started,
+            fileName,
+            bytes: Buffer.byteLength(gcode, 'utf8'),
+            response: (startResp || up.text || '').trim().slice(0, 300),
+          }));
+          return;
+        }
+
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Ruta Wi-Fi SD necunoscuta.' }));
+      } catch (err) {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
     return;
   }
 
