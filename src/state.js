@@ -1,5 +1,5 @@
 // Central state management for BurnStitch
-export const APP_VERSION = 'v1.6.0';
+export const APP_VERSION = 'v1.7.0';
 
 export const LAYER_PALETTE = [
   { id: 'C00', name: 'C00 Negru',    color: '#e6edf3', defaultMode: 'line', speed: 600,  power: 80 },
@@ -60,6 +60,64 @@ export const MATERIAL_PRESETS = [
   { id: 'alu-eng',      category: 'Altele', name: 'Aluminiu anodizat — Marcare Fill', mode: 'fill', speed: 3500, maxPower: 45, minPower: 10, passes: 1, lineInterval: 0.08, overscan: 2.5, airAssist: false },
   { id: 'steel-eng',    category: 'Altele', name: 'Otel inoxidabil — Marcare', mode: 'fill', speed: 1000, maxPower: 85, minPower: 10, passes: 1, lineInterval: 0.06, overscan: 2.0, airAssist: false },
 ];
+
+const CUSTOM_MATERIALS_KEY = 'burnstitch_custom_materials_v1';
+
+function readCustomMaterialsStore() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_MATERIALS_KEY);
+    if (!raw) return { overrides: {}, custom: [] };
+    const parsed = JSON.parse(raw);
+    return {
+      overrides: (parsed && typeof parsed.overrides === 'object' && parsed.overrides) ? parsed.overrides : {},
+      custom: Array.isArray(parsed?.custom) ? parsed.custom : [],
+    };
+  } catch {
+    return { overrides: {}, custom: [] };
+  }
+}
+
+function writeCustomMaterialsStore(data) {
+  try {
+    localStorage.setItem(CUSTOM_MATERIALS_KEY, JSON.stringify(data));
+  } catch { /* ignore in Node/private mode */ }
+}
+
+export function getEffectiveMaterials() {
+  const saved = readCustomMaterialsStore();
+  const builtins = MATERIAL_PRESETS.map(base => {
+    const ov = saved.overrides[base.id];
+    if (!ov) return { ...base, _modified: false, _custom: false };
+    return { ...base, ...ov, id: base.id, _modified: true, _custom: false };
+  });
+  const customs = saved.custom.map(c => ({ ...c, _modified: false, _custom: true }));
+  return [...customs, ...builtins];
+}
+
+export function saveMaterialOverride(matId, patch) {
+  const saved = readCustomMaterialsStore();
+  const isBuiltin = MATERIAL_PRESETS.some(m => m.id === matId);
+  if (isBuiltin) {
+    saved.overrides[matId] = { ...(saved.overrides[matId] || {}), ...patch };
+  } else {
+    const idx = saved.custom.findIndex(m => m.id === matId);
+    if (idx >= 0) saved.custom[idx] = { ...saved.custom[idx], ...patch, id: matId };
+    else saved.custom.unshift({ ...patch, id: matId });
+  }
+  writeCustomMaterialsStore(saved);
+}
+
+export function resetMaterialOverride(matId) {
+  const saved = readCustomMaterialsStore();
+  delete saved.overrides[matId];
+  writeCustomMaterialsStore(saved);
+}
+
+export function deleteCustomMaterial(matId) {
+  const saved = readCustomMaterialsStore();
+  saved.custom = saved.custom.filter(m => m.id !== matId);
+  writeCustomMaterialsStore(saved);
+}
 
 export function createDefaultLayer(paletteItem, order = 0) {
   return {

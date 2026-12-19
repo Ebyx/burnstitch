@@ -4,7 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createInitialState, MATERIAL_PRESETS, store } from '../src/state.js';
+import {
+  createInitialState,
+  MATERIAL_PRESETS,
+  getEffectiveMaterials,
+  saveMaterialOverride,
+  resetMaterialOverride,
+  deleteCustomMaterial,
+  store,
+} from '../src/state.js';
 import { setLang, t, getMaterialDisplay } from '../src/i18n.js';
 import { ELNA_830L_HOOPS, generateEmbroideryPlan, encodeJEF, decodeJEF, encodeDST, resolveObjectEmb } from '../src/embroidery.js';
 import { runQualityAdvisor, computeIdealTextEmbroideryParams } from '../src/advisor.js';
@@ -29,7 +37,7 @@ import {
 } from '../src/geometry.js';
 import { importDXF, importGcode, importLightBurn, importInkscapeSVG, exportInkscapeSVG } from '../src/importers.js';
 import { generateGcode, generateFrameGcode } from '../src/cam.js';
-import { parseGcodeToSegments, buildResumeGcodeFromSegment } from '../src/preview.js';
+import { parseGcodeToSegments, buildResumeGcodeFromSegment, PreviewSimulator } from '../src/preview.js';
 import { buildPatternTiles, computePrintCutAlignment } from '../src/printcut.js';
 import { computeHomography, applyHomography } from '../src/camera.js';
 
@@ -676,7 +684,80 @@ assert.equal(mockGrbl2.streaming, false, 'Streamer must finish cleanly after Lay
 assert.equal(stoppedLayerResult, 'C01: Gauri', 'Progress callback must report finished layer name');
 assert.ok(sent2.some(s => s.includes('M5') && s.includes('M9')), 'Clean shutdown must turn laser & air assist OFF');
 
-console.log('23. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
+console.log('23. Verificare Preview Real-Time (timp cumulat, interpolare, step ±1, viteza) & Materiale Editabile...');
+const simGcode = [
+  'G21', 'G90', 'M5',
+  'G0 X0 Y0',
+  'M4 S500',
+  'G1 X60 Y0 F600',   // 60mm @ 600mm/min = 6.0s
+  'G1 X60 Y60 F1200', // 60mm @ 1200mm/min = 3.0s
+  'M5',
+].join('\n');
+const simParsed = parseGcodeToSegments(simGcode);
+assert.equal(simParsed.segments.length, 2, 'Expected 2 G1 laser segments');
+assert.ok(Math.abs(simParsed.segments[0].segTime - 6.0) < 0.05, `Expected seg0 ~6s, got ${simParsed.segments[0].segTime}`);
+assert.ok(Math.abs(simParsed.segments[1].cumTime - 9.0) < 0.05, `Expected total cumTime ~9s, got ${simParsed.segments[1].cumTime}`);
+
+const noopCtx = {
+  setTransform() {}, clearRect() {}, fillRect() {}, strokeRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
+  stroke() {}, arc() {}, fill() {}, fillText() {}, setLineDash() {}, save() {}, restore() {},
+};
+const mockCanvas = {
+  width: 800, height: 600,
+  getBoundingClientRect: () => ({ width: 800, height: 600 }),
+  getContext: () => noopCtx,
+  addEventListener() {},
+};
+const sim = new PreviewSimulator(mockCanvas);
+sim.load(simGcode);
+// At 50% of 9.0s = 4.5s -> 75% along segment 0 (0..60mm) = X45, Y0!
+sim.setProgress(0.5);
+const midPos = sim.getCurrentHeadPosition();
+assert.ok(Math.abs(midPos.x - 45) < 0.5 && Math.abs(midPos.y - 0) < 0.5, `Expected head at (45,0) at t=4.5s, got (${midPos.x.toFixed(2)}, ${midPos.y.toFixed(2)})`);
+// Step forward 1 segment -> lands at end of seg 1 (60, 60)
+sim.setProgress(0);
+sim.stepSegments(1);
+const step1Pos = sim.getCurrentHeadPosition();
+assert.ok(Math.abs(step1Pos.x - 60) < 0.1 && Math.abs(step1Pos.y - 0) < 0.1, `Step +1 from 0 should land at (60,0), got (${step1Pos.x}, ${step1Pos.y})`);
+sim.stepSegments(1);
+const step2Pos = sim.getCurrentHeadPosition();
+assert.ok(Math.abs(step2Pos.x - 60) < 0.1 && Math.abs(step2Pos.y - 60) < 0.1, `Step +2 should land at (60,60), got (${step2Pos.x}, ${step2Pos.y})`);
+
+// Editable / overwritable material presets (localStorage mock in Node)
+const memStore = new Map();
+const prevLS = globalThis.localStorage;
+globalThis.localStorage = {
+  getItem: (k) => (memStore.has(k) ? memStore.get(k) : null),
+  setItem: (k, v) => memStore.set(k, String(v)),
+  removeItem: (k) => memStore.delete(k),
+};
+try {
+  const baseFirst = MATERIAL_PRESETS[0];
+  saveMaterialOverride(baseFirst.id, { speed: 777, maxPower: 77, passes: 2 });
+  const afterEdit = getEffectiveMaterials().find(m => m.id === baseFirst.id);
+  assert.equal(afterEdit.speed, 777);
+  assert.equal(afterEdit.maxPower, 77);
+  assert.equal(afterEdit.passes, 2);
+  assert.equal(afterEdit._modified, true);
+
+  resetMaterialOverride(baseFirst.id);
+  const afterReset = getEffectiveMaterials().find(m => m.id === baseFirst.id);
+  assert.equal(afterReset.speed, baseFirst.speed);
+  assert.equal(afterReset._modified, false);
+
+  saveMaterialOverride('custom_mat_test', {
+    name: 'Test Piele Custom', category: 'Piele', mode: 'line',
+    speed: 1200, maxPower: 65, passes: 1, airAssist: true,
+  });
+  assert.ok(getEffectiveMaterials().some(m => m.id === 'custom_mat_test' && m._custom === true), 'Custom material must appear in effective list');
+  deleteCustomMaterial('custom_mat_test');
+  assert.ok(!getEffectiveMaterials().some(m => m.id === 'custom_mat_test'), 'Deleted custom material must be removed');
+} finally {
+  if (prevLS === undefined) delete globalThis.localStorage;
+  else globalThis.localStorage = prevLS;
+}
+
+console.log('24. Verificare integritate HTML (tag-uri <div> echilibrate & ID-uri unice)...');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const openDivs = (html.match(/<div\b/gi) || []).length;
 const closeDivs = (html.match(/<\/div>/gi) || []).length;

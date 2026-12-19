@@ -42,16 +42,19 @@ export function parseGcodeToSegments(gcodeText, sMax = 1000, travelSpeed = 8000)
     const d = Math.hypot(bx - ax, by - ay);
     if (d <= 1e-4) return;
     cumDist += d;
+    let segTime;
     if (isBurn) {
       cutDistMm += d;
-      estimatedSec += (d / Math.max(10, feed)) * 60 + 0.004;
+      segTime = (d / Math.max(10, feed)) * 60 + 0.004;
     } else {
       travelDistMm += d;
-      estimatedSec += (d / Math.max(100, travelSpeed)) * 60 + 0.01;
+      segTime = (d / Math.max(100, travelSpeed)) * 60 + 0.01;
     }
+    estimatedSec += segTime;
     segments.push({
       x0: ax, y0: ay, x1: bx, y1: by,
       rapid: !isBurn, powerNorm, distMm: d, cumDist,
+      segTime, cumTime: estimatedSec,
       lineIdx: curLineIdx,
       relative,
       laserCmd,
@@ -187,11 +190,14 @@ export class PreviewSimulator {
     this.simMode = 'laser'; // 'laser' | 'embroidery'
     this.hoop = null;
     this.showTravels = true;
-    this.progress = 1.0; // 0..1
+    this.progress = 1.0; // 0..1 (time-normalized)
+    this.totalTimeSec = 1.0;
+    this.curTimeSec = 1.0;
     this.playing = false;
-    this.speedMultiplier = 15;
+    this.speedMultiplier = 10;
     this._raf = null;
-    this._lastTs = 0;
+    this._scrubRaf = null;
+    this._lastTs = null;
     this.onProgressChange = null;
 
     // Interactive Simulator Zoom & Pan (LightBurn-style!)
@@ -274,9 +280,53 @@ export class PreviewSimulator {
     this.render();
   }
 
+  getHeadState() {
+    const n = this.segments.length;
+    if (!n) {
+      return { segIdx: 0, completedCount: 0, frac: 0, x: 0, y: 0, burning: false, relative: false, curTimeSec: 0, totalTimeSec: this.totalTimeSec };
+    }
+    const t = Math.max(0, Math.min(this.totalTimeSec, this.curTimeSec));
+    if (t <= 0) {
+      const s0 = this.segments[0];
+      return { segIdx: 0, completedCount: 0, frac: 0, x: s0.x0, y: s0.y0, burning: false, relative: !!s0.relative, curTimeSec: 0, totalTimeSec: this.totalTimeSec };
+    }
+    if (t >= this.totalTimeSec - 1e-6) {
+      const last = this.segments[n - 1];
+      return { segIdx: n - 1, completedCount: n, frac: 1, x: last.x1, y: last.y1, burning: !last.rapid, relative: !!last.relative, curTimeSec: this.totalTimeSec, totalTimeSec: this.totalTimeSec };
+    }
+    // Binary search first segment whose cumTime >= t
+    let lo = 0, hi = n - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((this.segments[mid].cumTime || 0) < t) lo = mid + 1;
+      else hi = mid;
+    }
+    const seg = this.segments[lo];
+    const tEnd = seg.cumTime || 0;
+    const tStart = lo > 0 ? (this.segments[lo - 1].cumTime || 0) : 0;
+    const span = Math.max(1e-6, tEnd - tStart);
+    const frac = Math.max(0, Math.min(1, (t - tStart) / span));
+    return {
+      segIdx: lo,
+      completedCount: lo,
+      frac,
+      x: seg.x0 + (seg.x1 - seg.x0) * frac,
+      y: seg.y0 + (seg.y1 - seg.y0) * frac,
+      burning: !seg.rapid,
+      relative: !!seg.relative,
+      curTimeSec: t,
+      totalTimeSec: this.totalTimeSec,
+    };
+  }
+
   getCurrentSegmentIndex() {
     if (!this.segments.length) return 0;
-    return Math.max(0, Math.min(this.segments.length - 1, Math.floor(this.segments.length * this.progress)));
+    return this.getHeadState().segIdx;
+  }
+
+  getCurrentHeadPosition() {
+    const hs = this.getHeadState();
+    return { x: hs.x, y: hs.y, relative: hs.relative, segIdx: hs.segIdx, burning: hs.burning };
   }
 
   getResumeGcode() {
@@ -287,6 +337,7 @@ export class PreviewSimulator {
 
   load(gcodeText, { sMax = 1000, bedWidth = 400, bedHeight = 400 } = {}) {
     this.stop();
+    this.stopScrub();
     this.simMode = 'laser';
     this.hoop = null;
     this.rawGcode = gcodeText || '';
@@ -296,6 +347,8 @@ export class PreviewSimulator {
     this.bounds = parsed.bounds;
     this.bedWidth = bedWidth;
     this.bedHeight = bedHeight;
+    this.totalTimeSec = Math.max(0.25, parsed.estimatedSec || (this.segments.length * 0.02) || 1);
+    this.curTimeSec = this.totalTimeSec;
     this.progress = 1.0;
     this.viewZoom = 1.0;
     this.viewPanX = 0;
@@ -307,17 +360,23 @@ export class PreviewSimulator {
 
   loadEmbroidery(plan) {
     this.stop();
+    this.stopScrub();
     this.simMode = 'embroidery';
     this.hoop = plan.hoop || { width: 200, height: 200, name: 'SQ20b' };
     const segs = [];
-    let x = 0, y = 0;
+    let x = 0, y = 0, cumTime = 0;
+    const secPerStitch = 60 / 700;
     for (const s of plan.stitches) {
       if (s.type === 'color') continue;
+      const segTime = s.type === 'jump' ? 0.15 : secPerStitch;
+      cumTime += segTime;
       segs.push({
         x0: x, y0: y, x1: s.x, y1: s.y,
         rapid: s.type === 'jump',
         colorHex: s.colorHex || '#38bdf8',
         powerNorm: 1,
+        segTime,
+        cumTime,
       });
       x = s.x; y = s.y;
     }
@@ -330,6 +389,8 @@ export class PreviewSimulator {
     const minY = Math.min(-hh, b.minY);
     const maxY = Math.max(hh, b.maxY);
     this.bounds = { minX, maxX, minY, maxY, width: maxX - minX, height: maxY - minY };
+    this.totalTimeSec = Math.max(0.25, cumTime || 1);
+    this.curTimeSec = this.totalTimeSec;
     this.progress = 1.0;
     this.resize();
     this.render();
@@ -347,18 +408,34 @@ export class PreviewSimulator {
   }
 
   play() {
-    if (this.progress >= 0.999) this.progress = 0;
+    if (!this.segments.length) return;
+    this.stop();
+    this.stopScrub();
+    if (this.progress >= 0.999 || this.curTimeSec >= this.totalTimeSec - 1e-4) {
+      this.curTimeSec = 0;
+      this.progress = 0;
+      this.render();
+      if (this.onProgressChange) this.onProgressChange(0);
+    }
     this.playing = true;
-    this._lastTs = performance.now();
+    this._lastTs = null;
     const tick = (ts) => {
       if (!this.playing) return;
-      const dt = Math.min(0.1, (ts - this._lastTs) / 1000);
+      if (this._lastTs === null) {
+        this._lastTs = ts;
+        this._raf = requestAnimationFrame(tick);
+        return;
+      }
+      const dt = Math.max(0, Math.min(0.1, (ts - this._lastTs) / 1000));
       this._lastTs = ts;
-      this.progress = Math.min(1, this.progress + dt * 0.04 * this.speedMultiplier);
+      const mult = Math.max(0.25, Number(this.speedMultiplier) || 10);
+      this.curTimeSec = Math.min(this.totalTimeSec, this.curTimeSec + dt * mult);
+      this.progress = this.totalTimeSec > 0 ? (this.curTimeSec / this.totalTimeSec) : 1;
       this.render();
       if (this.onProgressChange) this.onProgressChange(this.progress);
-      if (this.progress >= 1) {
+      if (this.curTimeSec >= this.totalTimeSec - 1e-6) {
         this.playing = false;
+        this._raf = null;
         return;
       }
       this._raf = requestAnimationFrame(tick);
@@ -368,6 +445,7 @@ export class PreviewSimulator {
 
   stop() {
     this.playing = false;
+    this._lastTs = null;
     if (this._raf) {
       cancelAnimationFrame(this._raf);
       this._raf = null;
@@ -376,7 +454,75 @@ export class PreviewSimulator {
 
   setProgress(p) {
     this.progress = Math.max(0, Math.min(1, p));
+    this.curTimeSec = this.progress * this.totalTimeSec;
     this.render();
+    if (this.onProgressChange) this.onProgressChange(this.progress);
+  }
+
+  stepSegments(delta = 1) {
+    if (!this.segments.length) return;
+    this.stop();
+    const n = this.segments.length;
+    const hs = this.getHeadState();
+    let targetCompleted;
+    if (this.curTimeSec <= 1e-6) {
+      targetCompleted = delta;
+    } else if (this.curTimeSec >= this.totalTimeSec - 1e-6) {
+      targetCompleted = n + delta;
+    } else if (hs.frac > 1e-4 && hs.frac < 0.9999) {
+      // Mid-segment: +1 finishes current segment, -1 returns to start of current segment
+      targetCompleted = delta > 0 ? (hs.segIdx + delta) : (hs.segIdx + 1 + delta);
+    } else {
+      const completed = hs.frac >= 0.9999 ? hs.segIdx + 1 : hs.segIdx;
+      targetCompleted = completed + delta;
+    }
+    targetCompleted = Math.max(0, Math.min(n, targetCompleted));
+    if (targetCompleted <= 0) {
+      this.curTimeSec = 0;
+      this.progress = 0;
+    } else {
+      this.curTimeSec = Math.min(this.totalTimeSec, this.segments[targetCompleted - 1].cumTime || 0);
+      this.progress = this.totalTimeSec > 0 ? (this.curTimeSec / this.totalTimeSec) : 0;
+    }
+    this.render();
+    if (this.onProgressChange) this.onProgressChange(this.progress);
+  }
+
+  startScrub(dir = 1, fast = false) {
+    if (!this.segments.length) return;
+    this.stop();
+    this.stopScrub();
+    let lastTs = null;
+    // Smooth fine real-time scrub: glides visibly along every curve & letter!
+    const baseRate = fast
+      ? Math.max(5, Number(this.speedMultiplier) || 10)
+      : Math.max(0.8, Math.min(3.0, this.totalTimeSec / 45));
+    const step = (ts) => {
+      if (lastTs === null) {
+        lastTs = ts;
+        this._scrubRaf = requestAnimationFrame(step);
+        return;
+      }
+      const dt = Math.max(0, Math.min(0.1, (ts - lastTs) / 1000));
+      lastTs = ts;
+      this.curTimeSec = Math.max(0, Math.min(this.totalTimeSec, this.curTimeSec + dir * dt * baseRate));
+      this.progress = this.totalTimeSec > 0 ? (this.curTimeSec / this.totalTimeSec) : 0;
+      this.render();
+      if (this.onProgressChange) this.onProgressChange(this.progress);
+      if ((dir > 0 && this.curTimeSec >= this.totalTimeSec) || (dir < 0 && this.curTimeSec <= 0)) {
+        this._scrubRaf = null;
+        return;
+      }
+      this._scrubRaf = requestAnimationFrame(step);
+    };
+    this._scrubRaf = requestAnimationFrame(step);
+  }
+
+  stopScrub() {
+    if (this._scrubRaf) {
+      cancelAnimationFrame(this._scrubRaf);
+      this._scrubRaf = null;
+    }
   }
 
   render() {
@@ -429,9 +575,11 @@ export class PreviewSimulator {
     ctx.lineTo(toX(0), toY(0) + 8);
     ctx.stroke();
 
-    const maxSegIdx = Math.floor(this.segments.length * this.progress);
-    let headX = 0, headY = 0;
-    let headBurning = false;
+    const hs = this.getHeadState();
+    const maxSegIdx = hs.completedCount;
+    const headX = hs.x;
+    const headY = hs.y;
+    const headBurning = hs.burning;
 
     // Draw Elna Hoop outline in embroidery simulation mode
     if (this.simMode === 'embroidery' && this.hoop) {
@@ -500,11 +648,25 @@ export class PreviewSimulator {
       ctx.stroke();
     }
 
-    if (maxSegIdx > 0 && maxSegIdx <= this.segments.length) {
-      const last = this.segments[maxSegIdx - 1];
-      headX = last.x1;
-      headY = last.y1;
-      headBurning = !last.rapid;
+    // 2b. Partial active segment right up to the smoothly interpolated laser head position!
+    if (maxSegIdx < this.segments.length && hs.frac > 0.001) {
+      const s = this.segments[maxSegIdx];
+      if (!s.rapid) {
+        ctx.strokeStyle = this.simMode === 'embroidery'
+          ? (s.colorHex || '#38bdf8')
+          : `rgba(56, 189, 248, ${(0.25 + 0.75 * s.powerNorm).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.moveTo(toX(s.x0), toY(s.y0));
+        ctx.lineTo(toX(headX), toY(headY));
+        ctx.stroke();
+      } else if (this.showTravels) {
+        ctx.strokeStyle = this.simMode === 'embroidery' ? 'rgba(148, 163, 184, 0.4)' : 'rgba(239, 68, 68, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(toX(s.x0), toY(s.y0));
+        ctx.lineTo(toX(headX), toY(headY));
+        ctx.stroke();
+      }
     }
 
     // Draw simulated laser head dot + subtle crosshair & live zoom badge

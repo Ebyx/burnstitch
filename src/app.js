@@ -1,5 +1,15 @@
 // Main Application Controller for BurnStitch (Mecpow X5 Pro 30W/33W & Elna eXpressive 830L)
-import { store, APP_VERSION, LAYER_PALETTE, MATERIAL_PRESETS, genId } from './state.js';
+import {
+  store,
+  APP_VERSION,
+  LAYER_PALETTE,
+  MATERIAL_PRESETS,
+  getEffectiveMaterials,
+  saveMaterialOverride,
+  resetMaterialOverride,
+  deleteCustomMaterial,
+  genId,
+} from './state.js';
 import {
   getObjectBounds,
   getCombinedBounds,
@@ -216,8 +226,24 @@ let openCanvasContextMenu = () => {};
 
 // ---------- Preview Simulator ----------
 const simulator = new PreviewSimulator($('preview-canvas'));
+let previewOriginWpos = { x: 0, y: 0 };
+
+const updatePreviewReadout = () => {
+  const el = $('prev-readout');
+  if (!el) return;
+  const hs = simulator.getHeadState();
+  const fmtMMSS = (sec) => {
+    const s = Math.max(0, Math.round(sec || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  };
+  el.textContent = `${fmtMMSS(hs.curTimeSec)} / ${fmtMMSS(hs.totalTimeSec)} · X${hs.x.toFixed(1)} Y${hs.y.toFixed(1)}`;
+};
+
 simulator.onProgressChange = (p) => {
   $('prev-slider').value = String(Math.round(p * 1000));
+  updatePreviewReadout();
   if (p >= 1) $('prev-play').textContent = '▶ Play';
 };
 
@@ -1313,6 +1339,7 @@ function openEmbroideryPreview(overridePlan = null) {
   $('prev-export').dataset.exportKind = 'jef';
   $('prev-export-dst').classList.remove('hidden');
   $('prev-start-here')?.classList.add('hidden');
+  $('prev-move-here')?.classList.add('hidden');
 
   $('preview-stats').innerHTML = `
     <span>🧵 ${isEn ? 'Stitches' : 'Impunsaturi'}: <strong>${s.stitchCount.toLocaleString()}</strong></span>
@@ -1515,17 +1542,60 @@ function bindEmbroideryControls() {
   });
 }
 
-// ---------- Material Presets (Mecpow X5 Pro 30W/33W with Search & Category Filter) ----------
+// ---------- Material Presets (Mecpow X5 Pro 30W/33W — Editable & Custom Overrides!) ----------
 let activeMatCategory = 'Toate';
+let editingMatId = null;
+
+function openMaterialEditModal(mat = null) {
+  const isNew = !mat;
+  editingMatId = isNew ? genId('mat') : mat.id;
+  $('mat-edit-title').textContent = isNew
+    ? '+ Adauga material nou in librarie'
+    : `✎ Editeaza parametri: ${mat.name}`;
+
+  const activeLayer = store.state.layers[store.state.editor.activeLayerId];
+  const src = mat || {
+    name: activeLayer && !activeLayer.isTool ? `Material (${activeLayer.id})` : 'Material Nou',
+    category: activeMatCategory !== 'Toate' ? activeMatCategory : 'Piele',
+    mode: activeLayer && !activeLayer.isTool ? activeLayer.mode : 'line',
+    speed: activeLayer?.speed ?? 800,
+    maxPower: activeLayer?.maxPower ?? 75,
+    minPower: activeLayer?.minPower ?? 10,
+    passes: activeLayer?.passes ?? 1,
+    kerf: activeLayer?.kerf ?? 0,
+    lineInterval: activeLayer?.lineInterval ?? 0.12,
+    overscan: activeLayer?.overscan ?? 2.5,
+    airAssist: activeLayer ? !!activeLayer.airAssist : true,
+    note: '',
+  };
+
+  $('me-name').value = src.name || '';
+  $('me-cat').value = src.category || 'Piele';
+  $('me-mode').value = src.mode || 'line';
+  $('me-speed').value = src.speed ?? 800;
+  $('me-maxp').value = src.maxPower ?? 75;
+  $('me-minp').value = src.minPower ?? 0;
+  $('me-passes').value = src.passes ?? 1;
+  $('me-kerf').value = src.kerf ?? 0;
+  $('me-interval').value = src.lineInterval ?? 0.12;
+  $('me-overscan').value = src.overscan ?? 2.5;
+  $('me-air').checked = !!src.airAssist;
+  $('me-note').value = src.note || '';
+
+  $('btn-mat-reset').classList.toggle('hidden', isNew || !mat?._modified);
+  $('btn-mat-delete').classList.toggle('hidden', isNew || !mat?._custom);
+  openModal('modal-material-edit');
+}
 
 function renderMaterialsList() {
   const container = $('materials-list');
   const query = ($('mat-search')?.value || '').trim().toLowerCase();
   container.innerHTML = '';
 
-  const filtered = MATERIAL_PRESETS.filter(mat => {
+  const allMats = getEffectiveMaterials();
+  const filtered = allMats.filter(mat => {
     if (activeMatCategory !== 'Toate' && mat.category !== activeMatCategory) return false;
-    const disp = getMaterialDisplay(mat);
+    const disp = mat._modified || mat._custom ? { name: mat.name, note: mat.note } : getMaterialDisplay(mat);
     if (query && !(`${mat.name} ${disp.name} ${mat.note || ''} ${disp.note || ''} ${mat.category || ''}`).toLowerCase().includes(query)) return false;
     return true;
   });
@@ -1536,19 +1606,29 @@ function renderMaterialsList() {
   }
 
   for (const mat of filtered) {
-    const disp = getMaterialDisplay(mat);
+    const disp = mat._modified || mat._custom ? { name: mat.name, note: mat.note } : getMaterialDisplay(mat);
     const card = document.createElement('div');
     const isPU = mat.id.startsWith('pu-');
     const isNat = mat.id.startsWith('nat-');
     card.className = 'mat-card' + (isPU ? ' pu-warn' : isNat ? ' nat-leather' : '');
+    const badgeHtml = mat._custom
+      ? '<span class="mat-badge">Personalizat</span>'
+      : (mat._modified ? '<span class="mat-badge">Modificat</span>' : '');
     card.innerHTML = `
       <div style="min-width:0;">
-        <strong>${disp.name}</strong>
+        <strong>${disp.name}${badgeHtml}</strong>
         <div class="mat-meta">${mat.mode.toUpperCase()} | ${mat.speed} mm/min | ${mat.maxPower}% | ${mat.passes}x${mat.airAssist ? ' | Air' : ''}</div>
         ${disp.note ? `<div class="mat-note">${disp.note}</div>` : ''}
       </div>
-      <button class="mini-btn">${t('mat_apply')}</button>
+      <div class="mat-card-actions">
+        <button type="button" class="mini-btn mat-edit-btn" title="Rescrie parametrii default pentru acest material">✎</button>
+        <button type="button" class="mini-btn mat-apply-btn">${t('mat_apply')}</button>
+      </div>
     `;
+    card.querySelector('.mat-edit-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openMaterialEditModal(mat);
+    });
     card.addEventListener('click', () => {
       const layer = store.state.layers[store.state.editor.activeLayerId];
       if (!layer || layer.isTool) {
@@ -1567,7 +1647,7 @@ function renderMaterialsList() {
       if (mat.dither !== undefined) layer.dither = mat.dither;
       layer.airAssist = !!mat.airAssist;
       store.notify('layers');
-      showToast(`Mecpow X5 Pro: "${mat.name}" aplicat pe ${layer.id}.`);
+      showToast(`Mecpow X5 Pro: "${disp.name}" aplicat pe ${layer.id}.`);
     });
     container.appendChild(card);
   }
@@ -1575,6 +1655,57 @@ function renderMaterialsList() {
 
 function bindMaterialFilters() {
   $('mat-search').addEventListener('input', renderMaterialsList);
+  $('btn-mat-add-new')?.addEventListener('click', () => openMaterialEditModal(null));
+  $('btn-mat-from-layer')?.addEventListener('click', () => {
+    const l = store.state.layers[store.state.editor.activeLayerId];
+    if (!l || l.isTool) return showToast('Selecteaza un strat normal (C00-C15) mai intai.');
+    $('me-mode').value = l.mode || 'line';
+    $('me-speed').value = l.speed;
+    $('me-maxp').value = l.maxPower;
+    $('me-minp').value = l.minPower ?? 0;
+    $('me-passes').value = l.passes ?? 1;
+    $('me-kerf').value = l.kerf ?? 0;
+    $('me-interval').value = l.lineInterval ?? 0.12;
+    $('me-overscan').value = l.overscan ?? 2.5;
+    $('me-air').checked = !!l.airAssist;
+    showToast(`Preluat parametrii din stratul ${l.id}. Apasa Salveaza!`);
+  });
+  $('btn-mat-save')?.addEventListener('click', () => {
+    if (!editingMatId) return;
+    const name = ($('me-name').value || '').trim();
+    if (!name) return showToast('Introdu un nume pentru material.');
+    saveMaterialOverride(editingMatId, {
+      name,
+      category: $('me-cat').value || 'Piele',
+      mode: $('me-mode').value || 'line',
+      speed: Math.max(10, Number($('me-speed').value) || 800),
+      maxPower: Math.max(0, Math.min(100, Number($('me-maxp').value) || 50)),
+      minPower: Math.max(0, Math.min(100, Number($('me-minp').value) || 0)),
+      passes: Math.max(1, Math.min(50, Math.round(Number($('me-passes').value) || 1))),
+      kerf: Number($('me-kerf').value) || 0,
+      lineInterval: Math.max(0.03, Number($('me-interval').value) || 0.12),
+      overscan: Math.max(0, Number($('me-overscan').value) || 0),
+      airAssist: $('me-air').checked,
+      note: ($('me-note').value || '').trim(),
+    });
+    closeModal('modal-material-edit');
+    renderMaterialsList();
+    showToast(`Parametrii pentru "${name}" au fost salvati permanent! ✓`);
+  });
+  $('btn-mat-reset')?.addEventListener('click', () => {
+    if (!editingMatId) return;
+    resetMaterialOverride(editingMatId);
+    closeModal('modal-material-edit');
+    renderMaterialsList();
+    showToast('Parametrii materialului au fost resetati la valorile implicite din fabrica.');
+  });
+  $('btn-mat-delete')?.addEventListener('click', () => {
+    if (!editingMatId) return;
+    deleteCustomMaterial(editingMatId);
+    closeModal('modal-material-edit');
+    renderMaterialsList();
+    showToast('Material personalizat sters.');
+  });
   document.querySelectorAll('.cat-pill').forEach(pill => {
     pill.addEventListener('click', () => {
       document.querySelectorAll('.cat-pill').forEach(p => p.classList.remove('active'));
@@ -2590,7 +2721,10 @@ async function handleFiles(fileList) {
 function openModal(id) { $(id).classList.remove('hidden'); }
 function closeModal(id) {
   $(id).classList.add('hidden');
-  if (id === 'modal-preview') simulator.stop();
+  if (id === 'modal-preview') {
+    simulator.stop();
+    simulator.stopScrub();
+  }
 }
 document.querySelectorAll('[data-close]').forEach(btn => {
   btn.addEventListener('click', () => closeModal(btn.dataset.close));
@@ -2627,6 +2761,13 @@ function openPreviewModal(overrideGcode = null) {
   $('prev-export').dataset.exportKind = 'gcode';
   $('prev-export-dst').classList.add('hidden');
   $('prev-start-here')?.classList.remove('hidden');
+  $('prev-move-here')?.classList.remove('hidden');
+
+  // Snapshot laser's physical origin when Preview opens so "Move Here" stays 100% accurate even across repeated moves!
+  previewOriginWpos = {
+    x: Number(store.state.laser.wpos?.x) || 0,
+    y: Number(store.state.laser.wpos?.y) || 0,
+  };
 
   const s = stats;
   $('preview-stats').innerHTML = `
@@ -2640,6 +2781,7 @@ function openPreviewModal(overrideGcode = null) {
   openModal('modal-preview');
   setTimeout(() => {
     simulator.showTravels = $('prev-travels').checked;
+    simulator.speedMultiplier = Number($('prev-speed').value) || 10;
     simulator.load(gcodeText, {
       sMax: store.state.machine.sMax,
       bedWidth: store.state.machine.bedWidth,
@@ -2647,6 +2789,7 @@ function openPreviewModal(overrideGcode = null) {
     });
     $('prev-slider').value = '1000';
     $('prev-play').textContent = '▶ Play';
+    updatePreviewReadout();
   }, 30);
 }
 
@@ -3210,22 +3353,92 @@ function bindAllActions() {
       simulator.stop();
       $('prev-play').textContent = '▶ Play';
     } else {
-      simulator.speedMultiplier = Number($('prev-speed').value) || 15;
+      simulator.speedMultiplier = Number($('prev-speed').value) || 10;
       simulator.play();
       $('prev-play').textContent = '⏸ Pauza';
     }
   });
   $('prev-slider').addEventListener('input', (e) => {
     simulator.stop();
+    simulator.stopScrub();
     $('prev-play').textContent = '▶ Play';
     simulator.setProgress(Number(e.target.value) / 1000);
   });
   $('prev-speed').addEventListener('change', (e) => {
-    simulator.speedMultiplier = Number(e.target.value) || 15;
+    simulator.speedMultiplier = Number(e.target.value) || 10;
   });
   $('prev-travels').addEventListener('change', (e) => {
     simulator.showTravels = e.target.checked;
     simulator.render();
+  });
+
+  // Fine Preview Step & Hold-to-Scrub (click = ±1 segment; hold = smooth real-time beam movement in preview!)
+  const bindPreviewScrubButton = (btnId, dir) => {
+    const btn = $(btnId);
+    if (!btn) return;
+    let holdTimer = null;
+    const stopAll = () => {
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      simulator.stopScrub();
+    };
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      simulator.stop();
+      $('prev-play').textContent = '▶ Play';
+      const fast = !!e.shiftKey;
+      simulator.stepSegments(dir * (fast ? 10 : 1));
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        simulator.startScrub(dir, fast);
+      }, 220);
+    });
+    btn.addEventListener('pointerup', stopAll);
+    btn.addEventListener('pointerleave', stopAll);
+    btn.addEventListener('pointercancel', stopAll);
+    window.addEventListener('blur', stopAll);
+  };
+  bindPreviewScrubButton('prev-step-back', -1);
+  bindPreviewScrubButton('prev-step-fwd', 1);
+
+  // Move PHYSICAL laser head to the exact Preview point!
+  $('prev-move-here')?.addEventListener('click', async () => {
+    if (simulator.simMode !== 'laser') return;
+    if (!grbl.connected) {
+      showToast('Conecteaza laserul USB mai intai pentru a deplasa capul fizic.', 3500);
+      return;
+    }
+    if (grbl.streaming) {
+      showToast('Laserul executa deja o lucrare — opreste lucrarea inainte de deplasare.');
+      return;
+    }
+    const pt = simulator.getCurrentHeadPosition();
+    const targetX = pt.relative ? (previewOriginWpos.x + pt.x) : pt.x;
+    const targetY = pt.relative ? (previewOriginWpos.y + pt.y) : pt.y;
+    const feed = Number($('jog-speed')?.value || $('laser-jog-speed')?.value) || 3000;
+    await grbl.sendRaw(`M5\nG90\nG0 X${targetX.toFixed(3)} Y${targetY.toFixed(3)} F${Math.round(feed)}\n`);
+    showToast(`📍 Cap laser deplasat la X${targetX.toFixed(1)} Y${targetY.toFixed(1)} mm (punctul din preview).`, 3500);
+  });
+
+  // Keyboard Left/Right fine step while Preview modal is open
+  window.addEventListener('keydown', (e) => {
+    const modal = $('modal-preview');
+    if (!modal || modal.classList.contains('hidden')) return;
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      simulator.stop();
+      $('prev-play').textContent = '▶ Play';
+      simulator.stepSegments(e.shiftKey ? -10 : -1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      simulator.stop();
+      $('prev-play').textContent = '▶ Play';
+      simulator.stepSegments(e.shiftKey ? 10 : 1);
+    } else if (e.key === ' ') {
+      e.preventDefault();
+      $('prev-play').click();
+    }
   });
 
   // Edit Actions

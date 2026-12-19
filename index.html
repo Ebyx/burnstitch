@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BurnStitch v1.6.0 — CAD/CAM Laser GRBL & Broderie Elna 830L</title>
+  <title>BurnStitch v1.7.0 — CAD/CAM Laser GRBL & Broderie Elna 830L</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=Bangers&family=Black+Ops+One&family=Bungee&family=Caveat:wght@700&family=Cinzel:wght@700&family=Dancing+Script:wght@700&family=Fredoka:wght@600&family=Great+Vibes&family=Lobster&family=Montserrat:wght@900&family=Oswald:wght@700&family=Pacifico&family=Playfair+Display:wght@700&family=Poiret+One&family=Rye&family=UnifrakturMaguntia&display=swap" />
@@ -16,7 +16,7 @@
       <div class="brand">
         <span class="brand-icon">✦</span>
         <span class="brand-name">BurnStitch</span>
-        <span class="brand-version" id="app-version" title="Versiune BurnStitch">v1.6.0</span>
+        <span class="brand-version" id="app-version" title="Versiune BurnStitch">v1.7.0</span>
       </div>
 
       <!-- MODE SWITCHER: Laser (Mecpow X5 Pro) <-> Embroidery (Elna eXpressive 830L) -->
@@ -439,9 +439,12 @@
 
           <!-- Material Library Tab (Mecpow X5 Pro 30W/33W) -->
           <div class="tab-pane" id="rtab-materials">
-            <div class="mat-header-banner">
-              <strong data-i18n="mat_banner_title">⚡ Profil: Mecpow X5 Pro (30W / 33W)</strong>
-              <small data-i18n="mat_banner_sub">Click pe un material pentru a aplica parametrii pe stratul selectat.</small>
+            <div class="mat-header-banner" style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+              <div>
+                <strong data-i18n="mat_banner_title">⚡ Profil: Mecpow X5 Pro (30W / 33W)</strong>
+                <small data-i18n="mat_banner_sub">Click pentru aplicare • ✎ pentru rescriere parametri default.</small>
+              </div>
+              <button type="button" id="btn-mat-add-new" class="mini-btn active" title="Salveaza setarile stratului activ ca un material nou in librarie">+ Nou</button>
             </div>
             <div class="mat-safety-note" data-i18n-html="mat_safety">
               ⚠ <strong>Piele sintetica:</strong> folositi DOAR poliuretan (PU) — <u>NICIODATA PVC/Vinil</u> (degaja gaze toxice si corodeaza laserul).
@@ -772,20 +775,28 @@
         </div>
       </div>
       <div class="preview-controls">
-        <button id="prev-play" class="btn primary">▶ Play</button>
+        <div class="prev-scrub-group">
+          <button type="button" id="prev-step-back" class="btn" title="Inapoi fin (click = -1 segment; tine apasat = deplaseaza continuu inapoi in preview; Shift = rapid)">◀</button>
+          <button type="button" id="prev-play" class="btn primary">▶ Play</button>
+          <button type="button" id="prev-step-fwd" class="btn" title="Inainte fin (click = +1 segment; tine apasat = deplaseaza continuu inainte in preview; Shift = rapid)">▶</button>
+        </div>
         <input type="range" id="prev-slider" min="0" max="1000" value="1000" />
+        <span id="prev-readout" class="prev-readout">00:00 / 00:00</span>
         <label><span data-i18n="mod_prev_speed">Viteza:</span>
           <select id="prev-speed">
+            <option value="1">1x (Real)</option>
             <option value="3">3x</option>
-            <option value="15" selected>15x</option>
-            <option value="40">40x</option>
+            <option value="10" selected>10x</option>
+            <option value="25">25x</option>
+            <option value="60">60x</option>
             <option value="120">120x</option>
           </select>
         </label>
         <label class="chk-row"><input type="checkbox" id="prev-travels" checked /> <span id="prev-travels-lbl" data-i18n="mod_prev_travels">Arata deplasari (G0)</span></label>
-        <button id="prev-start-here" class="btn warning" title="Porneste gravarea/taierea pe laser direct din punctul ales pe slider-ul simularii (Start Here)">🔥 Porneste de aici</button>
-        <button id="prev-export" class="btn success" data-i18n="mod_prev_save">💾 Salveaza G-code</button>
-        <button id="prev-export-dst" class="btn hidden">💾 .DST</button>
+        <button type="button" id="prev-move-here" class="btn primary" title="Deplaseaza fizic capul laser exact in punctul curent din preview (cu raza oprita M5)">📍 Deplaseaza aici</button>
+        <button type="button" id="prev-start-here" class="btn warning" title="Porneste gravarea/taierea pe laser direct din punctul ales pe slider-ul simularii (Start Here)">🔥 Porneste de aici</button>
+        <button type="button" id="prev-export" class="btn success" data-i18n="mod_prev_save">💾 Salveaza G-code</button>
+        <button type="button" id="prev-export-dst" class="btn hidden">💾 .DST</button>
       </div>
     </div>
   </div>
@@ -1054,6 +1065,77 @@
       </div>
       <div class="modal-foot">
         <button class="btn primary" data-close="modal-shortcuts">Am inteles</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT / CUSTOMIZE MATERIAL PRESET -->
+  <div id="modal-material-edit" class="modal hidden">
+    <div class="modal-card" style="width:460px;">
+      <div class="modal-head">
+        <h3 id="mat-edit-title">✎ Editeaza parametri material</h3>
+        <button class="close-modal" data-close="modal-material-edit">✕</button>
+      </div>
+      <div class="modal-body form-grid">
+        <div class="span-2" style="display:flex;gap:6px;">
+          <button type="button" id="btn-mat-from-layer" class="btn primary full" style="padding:5px 8px;font-size:11px;">📋 Preia parametrii din stratul activ</button>
+        </div>
+        <label class="span-2"><span>Nume material</span>
+          <input type="text" id="me-name" placeholder="ex: Piele naturala 1.5mm — Taiere" />
+        </label>
+        <label><span>Categorie</span>
+          <select id="me-cat">
+            <option value="Piele">Piele</option>
+            <option value="Lemn">Lemn</option>
+            <option value="Textile">Textile</option>
+            <option value="Altele">Altele</option>
+          </select>
+        </label>
+        <label><span>Mod operare</span>
+          <select id="me-mode">
+            <option value="line">Line (Taiere)</option>
+            <option value="fill">Fill (Gravare)</option>
+            <option value="fill+line">Fill + Line</option>
+            <option value="image">Image (Raster)</option>
+          </select>
+        </label>
+        <label><span>Viteza (mm/min)</span>
+          <input type="number" id="me-speed" min="10" max="28000" step="10" />
+        </label>
+        <label><span>Putere Max (%)</span>
+          <input type="number" id="me-maxp" min="0" max="100" step="1" />
+        </label>
+        <label><span>Putere Min (%)</span>
+          <input type="number" id="me-minp" min="0" max="100" step="1" />
+        </label>
+        <label><span>Treceri (Passes)</span>
+          <input type="number" id="me-passes" min="1" max="50" step="1" />
+        </label>
+        <label><span>Kerf Offset (mm)</span>
+          <input type="number" id="me-kerf" min="-5" max="5" step="any" data-step="0.02" />
+        </label>
+        <label><span>Interval linii Fill (mm)</span>
+          <input type="number" id="me-interval" min="0.03" max="5" step="any" data-step="0.01" />
+        </label>
+        <label><span>Overscan (mm)</span>
+          <input type="number" id="me-overscan" min="0" max="20" step="any" data-step="0.5" />
+        </label>
+        <label class="chk-row" style="align-self:end;padding-bottom:6px;">
+          <input type="checkbox" id="me-air" /> <span>Air Assist (M7/M8)</span>
+        </label>
+        <label class="span-2"><span>Nota / observatii</span>
+          <input type="text" id="me-note" placeholder="Optional..." />
+        </label>
+      </div>
+      <div class="modal-foot" style="justify-content:space-between;">
+        <div style="display:flex;gap:6px;">
+          <button type="button" id="btn-mat-reset" class="btn hidden" title="Revine la setarile implicite din fabrica">↺ Reset default</button>
+          <button type="button" id="btn-mat-delete" class="btn danger hidden">🗑 Sterge</button>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="btn" data-close="modal-material-edit">Anuleaza</button>
+          <button type="button" id="btn-mat-save" class="btn success">💾 Salveaza</button>
+        </div>
       </div>
     </div>
   </div>
