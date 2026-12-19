@@ -392,6 +392,25 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // Auto-detect current laptop Wi-Fi SSID (Windows netsh) to pre-fill laser Wi-Fi setup
+  if (req.method === 'GET' && urlPath === '/api/wifi-info') {
+    if (process.platform !== 'win32') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, currentSsid: '' }));
+      return;
+    }
+    exec('netsh wlan show interfaces', { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+      let currentSsid = '';
+      if (!err && stdout) {
+        const m = stdout.match(/^\s*SSID\s*:\s*(.+)$/m);
+        if (m && m[1]) currentSsid = m[1].trim();
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.end(JSON.stringify({ ok: true, currentSsid }));
+    });
+    return;
+  }
+
   // ---------- Mecpow X5 Pro / MKS DLC32 (ESP3D) Wi-Fi SD Card Proxy ----------
   if (req.method === 'POST' && urlPath.startsWith('/api/wifi-sd/')) {
     const normalizeLaserHost = (raw) => {

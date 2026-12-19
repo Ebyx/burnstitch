@@ -4817,16 +4817,32 @@ function bindWifiSdControls() {
     if (grbl.streaming) {
       return showToast('⚠️ Asteapta sa se termine gravarea curenta inainte de a configura Wi-Fi-ul!', 4500);
     }
-    const ssid = prompt('Numele retelei Wi-Fi (2.4 GHz, fara 5GHz):');
+    let detectedSsid = '';
+    try {
+      if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+        const r = await fetch('/api/wifi-info', { cache: 'no-store' });
+        if (r.ok) {
+          const j = await r.json();
+          if (j?.currentSsid) detectedSsid = j.currentSsid;
+        }
+      }
+    } catch { /* ignore */ }
+    const ssid = prompt('Numele retelei Wi-Fi (2.4 GHz, fara 5GHz):', detectedSsid);
     if (!ssid || !ssid.trim()) return;
     const pass = prompt(`Parola pentru reteaua Wi-Fi "${ssid.trim()}":`);
     if (pass === null) return;
     try {
-      await grbl.sendCommand(`[ESP100]${ssid.trim()}`);
-      await grbl.sendCommand(`[ESP101]${pass}`);
-      await grbl.sendCommand('[ESP115]ON');
-      await grbl.sendCommand('[ESP111]');
-      showToast('📶 Datele Wi-Fi au fost trimise! Reporneste laserul si verifica IP-ul in tabul Log ([ESP111]).', 6500);
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      await grbl.sendLine(`[ESP110]STA`);
+      await wait(250);
+      await grbl.sendLine(`[ESP100]${ssid.trim()}`);
+      await wait(250);
+      await grbl.sendLine(`[ESP101]${pass}`);
+      await wait(250);
+      await grbl.sendLine('[ESP115]ON');
+      await wait(350);
+      await grbl.sendLine('[ESP111]');
+      showToast('📶 Datele Wi-Fi au fost trimise! Reporneste laserul, apoi verifica IP-ul in tabul Log (comanda [ESP111]).', 7000);
     } catch (err) {
       showToast(`Eroare configurare Wi-Fi: ${err.message}`, 4500);
     }
