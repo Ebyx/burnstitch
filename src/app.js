@@ -4833,16 +4833,23 @@ function bindWifiSdControls() {
     if (pass === null) return;
     try {
       const wait = (ms) => new Promise(r => setTimeout(r, ms));
-      await grbl.sendLine(`[ESP110]STA`);
-      await wait(250);
+      // Send both MKS DLC32 ($Sta/* & $Radio/Mode) and ESP3D ([ESP100..115]) syntax, then restart ESP32!
+      await grbl.sendLine(`$Sta/SSID=${ssid.trim()}`);
+      await wait(220);
+      await grbl.sendLine(`$Sta/Password=${pass}`);
+      await wait(220);
+      await grbl.sendLine('$Radio/Mode=STA');
+      await wait(220);
       await grbl.sendLine(`[ESP100]${ssid.trim()}`);
-      await wait(250);
+      await wait(220);
       await grbl.sendLine(`[ESP101]${pass}`);
-      await wait(250);
+      await wait(220);
+      await grbl.sendLine('[ESP110]STA');
+      await wait(220);
       await grbl.sendLine('[ESP115]ON');
-      await wait(350);
-      await grbl.sendLine('[ESP111]');
-      showToast('📶 Datele Wi-Fi au fost trimise! Reporneste laserul, apoi verifica IP-ul in tabul Log (comanda [ESP111]).', 7000);
+      await wait(300);
+      await grbl.sendLine('[ESP444]RESTART');
+      showToast('📶 Datele Wi-Fi au fost trimise si placa reporneste! Asteapta 5 secunde, apoi trimite [ESP111] in Log.', 7500);
     } catch (err) {
       showToast(`Eroare configurare Wi-Fi: ${err.message}`, 4500);
     }
