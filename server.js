@@ -457,18 +457,32 @@ const server = http.createServer((req, res) => {
   });
 });
 
+function openBurnStitchBrowser(url) {
+  if (process.env.NO_OPEN) return;
+  const cmd = process.platform === 'win32'
+    ? `start "" "${url}"`
+    : process.platform === 'darwin'
+      ? `open "${url}"`
+      : `xdg-open "${url}"`;
+  exec(cmd);
+}
+
+server.on('error', (err) => {
+  if (err && err.code === 'EADDRINUSE') {
+    const url = `http://localhost:${PORT}`;
+    console.log(`BurnStitch ruleaza deja la ${url} — deschid fereastra in browser...`);
+    openBurnStitchBrowser(url);
+    setTimeout(() => process.exit(0), 600);
+    return;
+  }
+  console.error('Eroare pornire server BurnStitch:', err);
+  process.exit(1);
+});
+
 server.listen(PORT, '127.0.0.1', () => {
   const url = `http://localhost:${PORT}`;
   console.log(`BurnStitch ruleaza la ${url}`);
   console.log('Deschide adresa in Google Chrome sau Microsoft Edge pentru conectare USB GRBL & Elna EmbroideryEditor.');
   console.log('Apasa Ctrl+C pentru a opri serverul.');
-
-  if (!process.env.NO_OPEN) {
-    const cmd = process.platform === 'win32'
-      ? `start "" "${url}"`
-      : process.platform === 'darwin'
-        ? `open "${url}"`
-        : `xdg-open "${url}"`;
-    exec(cmd);
-  }
+  openBurnStitchBrowser(url);
 });
